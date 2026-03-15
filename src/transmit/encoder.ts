@@ -129,10 +129,31 @@ export class Encoder {
   }
 
   private generateHeader(dataLen: number, numBlocks: number, sampleRate: number): Float32Array {
-    // Header format: [len (4) | blocks (2) | gearIdx (1) | fecIdx (1) | globalCrc (4)]
-    // Use fixed robust gear for header if possible, or same as data but with more FEC.
-    // For now, let's keep it simple.
-    return new Float32Array(0); // TODO: Implement robust header
+    const { ofdm } = this.config;
+    const ofdmGen = new OFDMGenerator(this.config);
+    const modulator = new Modulator(this.config);
+
+    // Header: [len (4) | blocks (2) | gearIdx (1) | fecIdx (1)] - 8 bytes
+    const headerData = new Uint8Array(8);
+    headerData[0] = (dataLen >>> 24) & 0xFF;
+    headerData[1] = (dataLen >>> 16) & 0xFF;
+    headerData[2] = (dataLen >>> 8) & 0xFF;
+    headerData[3] = dataLen & 0xFF;
+    headerData[4] = (numBlocks >>> 8) & 0xFF;
+    headerData[5] = numBlocks & 0xFF;
+    // ... ignoring gear/fec for MVP header, assuming rx knows them
+
+    // Use a very robust modulation for header (e.g., FSK16 regardless of config)
+    // For simplicity, use the symbol-by-symbol modulation
+    const { real, imag } = this.modulateSymbol(modulator, headerData, 0, sampleRate);
+    const symbol = ofdmGen.generateSymbol(real, imag, sampleRate);
+
+    // Repeat the header symbol for robustness as per design
+    const result = new Float32Array(symbol.length * HEADER_SYMBOLS);
+    for (let i = 0; i < HEADER_SYMBOLS; i++) {
+      result.set(symbol, i * symbol.length);
+    }
+    return result;
   }
 
   private toBitArray(data: Uint8Array): Uint8Array {
