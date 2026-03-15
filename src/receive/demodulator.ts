@@ -18,18 +18,24 @@ export class Demodulator {
    */
   public demodulate(samples: Float32Array, sampleRate: number, equalizationMagnitudes?: Float32Array): { bits: Uint8Array; confidences: Float32Array } {
     const { ofdm } = this.config;
-    const { real, imag } = this.fft.forward(samples);
-    let magnitudes = this.fft.magnitude(real, imag);
-
-    // Apply equalization if available
-    if (equalizationMagnitudes) {
-      magnitudes = magnitudes.map((m, i) => m / (equalizationMagnitudes[i] || 1.0));
-    }
-
     const { fskGroupSize, numDataGroups, grayTable, bitsPerSymbol } = ofdm;
     const bitsPerGroup = Math.log2(fskGroupSize);
     const bitStream = new Uint8Array(bitsPerSymbol);
     const confidences = new Float32Array(numDataGroups);
+
+    // Exact single-bin DFT (Goertzel/Dot Product) for the precise frequencies
+    // over exactly the core symbol length (which guarantees orthogonality).
+    const getEnergyAtFreq = (freq: number): number => {
+      let re = 0;
+      let im = 0;
+      const phaseStride = (2 * Math.PI * freq) / sampleRate;
+      for (let i = 0; i < samples.length; i++) {
+        const phase = i * phaseStride;
+        re += samples[i] * Math.cos(phase);
+        im -= samples[i] * Math.sin(phase);
+      }
+      return Math.sqrt(re * re + im * im);
+    };
 
     for (let g = 0; g < numDataGroups; g++) {
       let maxEnergy = -1;
@@ -38,8 +44,13 @@ export class Demodulator {
 
       for (let i = 0; i < fskGroupSize; i++) {
         const subIdx = ofdm.dataSubcarrierIndices[g * fskGroupSize + i];
-        const bin = Math.round((ofdm.freqLow + subIdx * ofdm.subcarrierSpacing) / (sampleRate / ofdm.fftSize));
-        const energy = magnitudes[bin] || 0;
+        const freq = ofdm.freqLow + subIdx * ofdm.subcarrierSpacing;
+        
+        let energy = getEnergyAtFreq(freq);
+        
+        // Equalization (Optional/Simplistic)
+        if (equalizationMagnitudes) { /* Not implemented fully for exact DFT */ }
+        
         groupEnergies.push(energy);
 
         if (energy > maxEnergy) {

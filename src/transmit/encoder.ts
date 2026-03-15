@@ -51,6 +51,7 @@ export class Encoder {
 
     // 2. Interleaving & Scrambling
     const scrambled = new Scrambler().process(encodedData);
+    console.log(`[Encoder] Scrambled first 10 bytes: `, scrambled.slice(0, 10));
     // For simplicity, we interleave across all blocks if they fit in a reasonable matrix
     // Or symbol-by-symbol. Let's do it symbol-by-symbol for now as per design "across time and frequency"
     // Actually, design says "spread continuous bits". Let's use a 2D matrix for the whole data.

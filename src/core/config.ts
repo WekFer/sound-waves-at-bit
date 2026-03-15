@@ -54,8 +54,11 @@ export function resolveConfig(userConfig?: SonicCodecConfig): ResolvedConfig {
   const bitsPerGroup = modulation === 'OOK' ? 1 : Math.log2(fskGroupSize);
   const bitsPerSymbol = numDataGroups * bitsPerGroup;
 
-  // Find next power of 2 for FFT size
-  const minFFTSize = Math.ceil(freqHigh / subcarrierSpacing) * 1.2;
+  // Find next power of 2 for FFT size based on minimum frequency resolution
+  // We need at least 1 bin per subcarrier spacing (e.g. 20Hz spacing needs Fs/N <= 20)
+  // Since resolveConfig doesn't know sampleRate, we assume a worst-case standard max sampleRate of 48000
+  const maxAssumedSampleRate = 48000;
+  const minFFTSize = maxAssumedSampleRate / subcarrierSpacing;
   let fftSize = 512;
   while (fftSize < minFFTSize) fftSize <<= 1;
 

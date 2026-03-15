@@ -23,7 +23,7 @@ export class AudioPlayer {
     const ctx = this.context!;
 
     const buffer = ctx.createBuffer(1, samples.length, sampleRate);
-    buffer.copyToChannel(samples, 0);
+    buffer.getChannelData(0).set(samples);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;

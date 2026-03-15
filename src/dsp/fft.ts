@@ -25,7 +25,15 @@ export class FFTWrapper {
    */
   forward(input: Float32Array): FFTResult {
     const complexInput = this.fft.createComplexArray();
-    this.fft.toComplexArray(input, complexInput);
+    for (let i = 0; i < this.size; i++) {
+      if (i < input.length) {
+        complexInput[i * 2] = input[i];
+      } else {
+        complexInput[i * 2] = 0.0;
+      }
+      complexInput[i * 2 + 1] = 0.0;
+    }
+    
     this.fft.transform(this.out, complexInput);
 
     const real = new Float32Array(this.size);

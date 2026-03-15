@@ -3,61 +3,6 @@
  * Optimized for browser (no dependencies).
  */
 
-class GenericGF {
-  public static readonly DATA_MATRIX_FIELD_256 = new GenericGF(0x012D, 256, 1); // x^8 + x^5 + x^3 + x^2 + 1
-  public static readonly AZTEC_DATA_8 = GenericGF.DATA_MATRIX_FIELD_256;
-
-  private readonly expTable: Int32Array;
-  private readonly logTable: Int32Array;
-  private readonly zero: GenericGFPoly;
-  private readonly one: GenericGFPoly;
-
-  constructor(primitive: number, size: number, b: number) {
-    this.expTable = new Int32Array(size);
-    this.logTable = new Int32Array(size);
-    let x = 1;
-    for (let i = 0; i < size; i++) {
-      this.expTable[i] = x;
-      x <<= 1;
-      if (x >= size) {
-        x ^= primitive;
-        x &= size - 1;
-      }
-    }
-    for (let i = 0; i < size - 1; i++) {
-      this.logTable[this.expTable[i]] = i;
-    }
-    this.zero = new GenericGFPoly(this, new Int32Array([0]));
-    this.one = new GenericGFPoly(this, new Int32Array([1]));
-  }
-
-  getZero() { return this.zero; }
-  getOne() { return this.one; }
-
-  buildMonomial(degree: number, coefficient: number): GenericGFPoly {
-    if (degree < 0) throw new Error();
-    if (coefficient === 0) return this.zero;
-    const coefficients = new Int32Array(degree + 1);
-    coefficients[0] = coefficient;
-    return new GenericGFPoly(this, coefficients);
-  }
-
-  addOrSubtract(a: number, b: number): number { return a ^ b; }
-  exp(a: number): number { return this.expTable[a]; }
-  log(a: number): number {
-    if (a === 0) throw new Error();
-    return this.logTable[a];
-  }
-  inverse(a: number): number {
-    if (a === 0) throw new Error();
-    return this.expTable[255 - this.logTable[a]];
-  }
-  multiply(a: number, b: number): number {
-    if (a === 0 || b === 0) return 0;
-    return this.expTable[(this.logTable[a] + this.logTable[b]) % 255];
-  }
-}
-
 class GenericGFPoly {
   constructor(private field: GenericGF, private coefficients: Int32Array) {
     if (coefficients.length > 1 && coefficients[0] === 0) {
@@ -152,6 +97,61 @@ class GenericGFPoly {
         product[i] = this.field.multiply(this.coefficients[i], coefficient);
     }
     return new GenericGFPoly(this.field, product);
+  }
+}
+
+class GenericGF {
+  public static readonly DATA_MATRIX_FIELD_256 = new GenericGF(0x012D, 256, 1); // x^8 + x^5 + x^3 + x^2 + 1
+  public static readonly AZTEC_DATA_8 = GenericGF.DATA_MATRIX_FIELD_256;
+
+  private readonly expTable: Int32Array;
+  private readonly logTable: Int32Array;
+  private readonly zero: GenericGFPoly;
+  private readonly one: GenericGFPoly;
+
+  constructor(primitive: number, size: number, b: number) {
+    this.expTable = new Int32Array(size);
+    this.logTable = new Int32Array(size);
+    let x = 1;
+    for (let i = 0; i < size; i++) {
+      this.expTable[i] = x;
+      x <<= 1;
+      if (x >= size) {
+        x ^= primitive;
+        x &= size - 1;
+      }
+    }
+    for (let i = 0; i < size - 1; i++) {
+      this.logTable[this.expTable[i]] = i;
+    }
+    this.zero = new GenericGFPoly(this, new Int32Array([0]));
+    this.one = new GenericGFPoly(this, new Int32Array([1]));
+  }
+
+  getZero() { return this.zero; }
+  getOne() { return this.one; }
+
+  buildMonomial(degree: number, coefficient: number): GenericGFPoly {
+    if (degree < 0) throw new Error();
+    if (coefficient === 0) return this.zero;
+    const coefficients = new Int32Array(degree + 1);
+    coefficients[0] = coefficient;
+    return new GenericGFPoly(this, coefficients);
+  }
+
+  addOrSubtract(a: number, b: number): number { return a ^ b; }
+  exp(a: number): number { return this.expTable[a]; }
+  log(a: number): number {
+    if (a === 0) throw new Error();
+    return this.logTable[a];
+  }
+  inverse(a: number): number {
+    if (a === 0) throw new Error();
+    return this.expTable[255 - this.logTable[a]];
+  }
+  multiply(a: number, b: number): number {
+    if (a === 0 || b === 0) return 0;
+    return this.expTable[(this.logTable[a] + this.logTable[b]) % 255];
   }
 }
 

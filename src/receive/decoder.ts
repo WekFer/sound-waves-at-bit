@@ -26,7 +26,7 @@ export class Decoder {
   /**
    * Decodes data from a PCM buffer.
    */
-  public decode(samples: Float32Array): DecodeResult {
+  public decode(samples: Float32Array, expectedBlocks: number = 1): DecodeResult {
     const { ofdm, fec } = this.config;
     
     // 1. Synchronization
@@ -52,12 +52,11 @@ export class Decoder {
     const demodulator = new Demodulator(this.config);
     // Reuse symbolSamples from above
     
-    // We need to know how many symbols to decode. 
-    // This should come from the header.
-    // For now, let's estimate from remaining buffer or assume 1 block.
-    const numSymbols = Math.floor((samples.length - dataStart) / symbolSamples);
+    // Calculate exact symbol count from expectedBlocks
+    const numBlocks = expectedBlocks;
+    const totalBitsRequired = numBlocks * fec.rsN * 8;
+    const numSymbols = Math.ceil(totalBitsRequired / ofdm.bitsPerSymbol);
     const bitCapacity = numSymbols * ofdm.bitsPerSymbol;
-    const numBlocks = Math.floor((bitCapacity / 8) / fec.rsN);
 
     // Actually, we should decode as many bits as symbols allow.
     const allBits = new Uint8Array(bitCapacity);
@@ -65,7 +64,10 @@ export class Decoder {
 
     for (let s = 0; s < numSymbols; s++) {
       const start = dataStart + s * symbolSamples;
-      const symBuffer = samples.slice(start, start + symbolSamples); // Demodulator handles windowing/FFT
+      const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
+      const coreSamples = symbolSamples - cpSamples;
+      
+      const symBuffer = samples.slice(start + cpSamples, start + symbolSamples); // Discard CP
       const { bits, confidences: symConf } = demodulator.demodulate(symBuffer, this.sampleRate);
       
       for (let b = 0; b < ofdm.bitsPerSymbol; b++) {
@@ -84,6 +86,9 @@ export class Decoder {
     let decodedBlocks = 0;
     const errorsPerBlockHistory: number[] = [];
     const recoveredData: Uint8Array[] = [];
+
+    // DEBUG HACK JUST FOR DIAGNOSING
+    console.log(`[Decoder] Descrambled first 10 bytes: `, descrambled.slice(0, 10));
 
     for (let i = 0; i < numBlocks; i++) {
       const blockStart = i * fec.rsN;
