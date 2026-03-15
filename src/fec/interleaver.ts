@@ -8,66 +8,66 @@ export class Interleaver {
    * Input: Bits ordered by frequency first (within a symbol).
    * Output: Bits reordered to maximize distance between adjacent input bits.
    */
-  static interleave(data: Uint8Array, numRows: number, numCols: number): Uint8Array {
-    const totalBits = data.length * 8;
+  /**
+   * Interleaves a bit array.
+   */
+  static interleaveBits(bits: Uint8Array, numRows: number, numCols: number): Uint8Array {
     const capacity = numRows * numCols;
-    if (totalBits > capacity) {
-      throw new Error(`Interleaver capacity exceeded: ${totalBits} > ${capacity}`);
-    }
+    const paddedBits = new Uint8Array(capacity);
+    paddedBits.set(bits.subarray(0, capacity));
 
-    const bits = new Uint8Array(capacity);
-    for (let i = 0; i < data.length; i++) {
-      for (let j = 0; j < 8; j++) {
-        bits[i * 8 + (7 - j)] = (data[i] >> j) & 1;
-      }
-    }
-
-    const interleavedBits = new Uint8Array(capacity);
-    // Write by column (time priority), Read by row (frequency priority)
-    // Or vice versa. The goal is to separate adjacent bits.
+    const interleaved = new Uint8Array(capacity);
     for (let col = 0; col < numCols; col++) {
       for (let row = 0; row < numRows; row++) {
-        interleavedBits[row * numCols + col] = bits[col * numRows + row];
+        interleaved[row * numCols + col] = paddedBits[col * numRows + row];
       }
     }
-
-    const result = new Uint8Array(Math.ceil(capacity / 8));
-    for (let i = 0; i < interleavedBits.length; i++) {
-      result[Math.floor(i / 8)] |= (interleavedBits[i] << (7 - (i % 8)));
-    }
-
-    return result;
+    return interleaved;
   }
 
   /**
-   * Deinterleaves bits. (Inverse of interleave)
+   * Deinterleaves a bit array.
    */
-  static deinterleave(data: Uint8Array, numRows: number, numCols: number): Uint8Array {
-    const totalBits = data.length * 8;
+  static deinterleaveBits(bits: Uint8Array, numRows: number, numCols: number): Uint8Array {
     const capacity = numRows * numCols;
-    
-    const bits = new Uint8Array(capacity);
+    const deinterleaved = new Uint8Array(capacity);
+    for (let row = 0; row < numRows; row++) {
+      for (let col = 0; col < numCols; col++) {
+        deinterleaved[col * numRows + row] = bits[row * numCols + col];
+      }
+    }
+    return deinterleaved;
+  }
+
+  static interleave(data: Uint8Array, numRows: number, numCols: number): Uint8Array {
+    const totalBits = data.length * 8;
+    const bits = new Uint8Array(totalBits);
     for (let i = 0; i < data.length; i++) {
       for (let j = 0; j < 8; j++) {
         bits[i * 8 + (7 - j)] = (data[i] >> j) & 1;
       }
     }
+    const interleavedBits = this.interleaveBits(bits, numRows, numCols);
+    const result = new Uint8Array(Math.ceil(interleavedBits.length / 8));
+    for (let i = 0; i < interleavedBits.length; i++) {
+        result[Math.floor(i / 8)] |= (interleavedBits[i] << (7 - (i % 8)));
+    }
+    return result;
+  }
 
-    const deinterleavedBits = new Uint8Array(capacity);
-    for (let row = 0; row < numRows; row++) {
-      for (let col = 0; col < numCols; col++) {
-        deinterleavedBits[col * numRows + row] = bits[row * numCols + col];
+  static deinterleave(data: Uint8Array, numRows: number, numCols: number): Uint8Array {
+    const totalBits = data.length * 8;
+    const bits = new Uint8Array(totalBits);
+    for (let i = 0; i < data.length; i++) {
+      for (let j = 0; j < 8; j++) {
+        bits[i * 8 + (7 - j)] = (data[i] >> j) & 1;
       }
     }
-
-    const result = new Uint8Array(Math.ceil(capacity / 8));
+    const deinterleavedBits = this.deinterleaveBits(bits, numRows, numCols);
+    const result = new Uint8Array(Math.ceil(deinterleavedBits.length / 8));
     for (let i = 0; i < deinterleavedBits.length; i++) {
-        const byteIdx = Math.floor(i / 8);
-        if (byteIdx < result.length) {
-          result[byteIdx] |= (deinterleavedBits[i] << (7 - (i % 8)));
-        }
+        result[Math.floor(i / 8)] |= (deinterleavedBits[i] << (7 - (i % 8)));
     }
-
     return result;
   }
 }

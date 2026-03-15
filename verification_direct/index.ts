@@ -22,7 +22,7 @@ function verifyDirect(inputString: string) {
   
   // Calculate blocks (workaround for skipped header in MVP)
   const fccParams = tx['config'].fec;
-  const numBlocks = Math.ceil((inputData.length + 4) / fccParams.dataBytes);
+  const numBlocks = Math.ceil(inputData.length / fccParams.dataBytes);
 
   console.log(`[Encoder] Generated ${encodeResult.samples.length} samples.`);
   console.log(`[Encoder] Total duration: ${encodeResult.duration.toFixed(3)}s`);
@@ -32,7 +32,7 @@ function verifyDirect(inputString: string) {
 
   // 3. Decode
   console.log(`\n[Decoder] Initializing...`);
-  const rx = new SonicReceiver({ gear: '3_balanced' });
+  const rx = new SonicReceiver({ gear: '3_balanced' }, sampleRate);
   
   console.log(`[Decoder] Decoding samples...`);
   const decodeResult = rx.decode(encodeResult.samples, numBlocks);

@@ -13,7 +13,7 @@ export const HEADER_SYMBOLS = 2; // Number of header symbols
 export const POSTAMBLE_CHIRP_COUNT = 2;
 export const POSTAMBLE_SILENCE = 0.1;
 
-export const DEFAULT_INTEGRITY_THRESHOLD = 1.0;
+export const DEFAULT_INTEGRITY_THRESHOLD = 0.2;
 
 export const FEC_PARAMS = {
   L: { rsN: 255, rsK: 223, eccBytes: 32,  correctable: 0.063 },

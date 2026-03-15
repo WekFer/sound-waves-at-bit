@@ -1,7 +1,7 @@
 import { generateChirp } from '../dsp/chirp';
 import { ResolvedConfig } from '../core/types';
 import { PREAMBLE_SILENCE, PREAMBLE_CHIRP_DURATION, PREAMBLE_CHIRP_GAP } from '../core/constants';
-import { FFTWrapper } from '../dsp/fft';
+import { OFDMGenerator } from './ofdm-gen';
 
 /**
  * Preamble and Postamble generation.
@@ -15,8 +15,6 @@ export function generatePreamble(config: ResolvedConfig, sampleRate: number): Fl
   const gap = new Float32Array(Math.floor(PREAMBLE_CHIRP_GAP * sampleRate));
 
   // Structure: [Silence] -> [ChirpUp] -> [Gap] -> [ChirpUp] -> [Gap] -> [ChirpDown] -> [RefSymbol]
-  
-  // Reference symbol: All subcarriers activated
   const refSymbol = generateReferenceSymbol(config, sampleRate);
 
   const totalLength = silence.length + (chirpUp.length * 2) + chirpDown.length + (gap.length * 2) + refSymbol.length;
@@ -52,31 +50,19 @@ export function generatePostamble(config: ResolvedConfig, sampleRate: number): F
 
 function generateReferenceSymbol(config: ResolvedConfig, sampleRate: number): Float32Array {
   const { ofdm } = config;
-  const fft = new FFTWrapper(ofdm.fftSize);
-  const real = new Float32Array(ofdm.fftSize);
-  const imag = new Float32Array(ofdm.fftSize);
+  const ofdmGen = new OFDMGenerator(config);
+
+  const freqs: number[] = [];
+  const magnitudes: number[] = [];
+  const phases: number[] = [];
 
   // Activate all subcarriers (data + pilot)
   const allSubcarriers = [...ofdm.pilotIndices, ...ofdm.dataSubcarrierIndices];
   for (const idx of allSubcarriers) {
-    const carrierIdx = Math.round((ofdm.freqLow + idx * ofdm.subcarrierSpacing) / (sampleRate / ofdm.fftSize));
-    if (carrierIdx < ofdm.fftSize / 2) {
-      // Use pseudo-random phase to reduce PAPR
-      const phase = Math.random() * 2 * Math.PI;
-      real[carrierIdx] = Math.cos(phase);
-      imag[carrierIdx] = Math.sin(phase);
-    }
+    freqs.push(ofdm.freqLow + idx * ofdm.subcarrierSpacing);
+    magnitudes.push(1.0);
+    phases.push(0.0); // Keep phase 0 for reference if needed, or random
   }
 
-  const symbol = fft.inverse(real, imag);
-  
-  // Adjust length to match symbol duration
-  const requiredSamples = Math.floor(ofdm.symbolDuration * sampleRate);
-  if (symbol.length > requiredSamples) {
-    return symbol.slice(0, requiredSamples);
-  } else {
-    const result = new Float32Array(requiredSamples);
-    result.set(symbol);
-    return result;
-  }
+  return ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);
 }

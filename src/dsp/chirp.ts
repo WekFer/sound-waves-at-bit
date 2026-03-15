@@ -35,14 +35,40 @@ export function generateChirp(
 export function crossCorrelate(signal: Float32Array, template: Float32Array): Float32Array {
   const n = signal.length;
   const m = template.length;
-  const result = new Float32Array(n - m + 1);
+  const result = new Float32Array(Math.max(0, n - m + 1));
+  if (result.length === 0) return result;
 
+  // 1. Template Energy
+  let templateEnergy = 0;
+  for (let j = 0; j < m; j++) {
+    templateEnergy += template[j] * template[j];
+  }
+  if (templateEnergy === 0) return result;
+  const templateNorm = Math.sqrt(templateEnergy);
+
+  // 2. Initial Window Energy
+  let windowEnergy = 0;
+  for (let j = 0; j < m; j++) {
+    windowEnergy += signal[j] * signal[j];
+  }
+
+  // 3. Sliding Window
   for (let i = 0; i <= n - m; i++) {
-    let sum = 0;
+    let dotProduct = 0;
     for (let j = 0; j < m; j++) {
-      sum += signal[i + j] * template[j];
+      dotProduct += signal[i + j] * template[j];
     }
-    result[i] = sum;
+    
+    const denom = Math.sqrt(Math.max(0, windowEnergy)) * templateNorm;
+    const ncc = denom > 1e-10 ? dotProduct / denom : 0;
+    result[i] = ncc;
+
+    // Update window energy for next step
+    if (i < n - m) {
+      windowEnergy = windowEnergy - (signal[i] * signal[i]) + (signal[i + m] * signal[i + m]);
+      // Precision fix for floating point accumulation
+      if (windowEnergy < 0) windowEnergy = 0;
+    }
   }
 
   return result;

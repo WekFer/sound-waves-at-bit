@@ -17,48 +17,81 @@ export class OFDMGenerator {
   /**
    * Generates a time-domain OFDM symbol from complex spectrum.
    */
+  /**
+   * Generates a time-domain OFDM symbol from lists of frequencies, magnitudes, and phases.
+   */
+  public generateFromFreqs(freqs: number[], magnitudes: number[], phases: number[], sampleRate: number): Float32Array {
+    const { ofdm } = this.config;
+    const coreSamples = Math.floor(ofdm.symbolDuration * sampleRate);
+    const result = new Float32Array(coreSamples);
+
+    for (let k = 0; k < freqs.length; k++) {
+      const freq = freqs[k];
+      const mag = magnitudes[k];
+      const phase = phases[k];
+      const phaseStride = (2 * Math.PI * freq) / sampleRate;
+
+      for (let i = 0; i < coreSamples; i++) {
+        result[i] += mag * Math.cos(i * phaseStride + phase);
+      }
+    }
+    
+    // Normalization to prevent clipping
+    // The peak of a sum of N sine waves is N. 
+    // A safer normalization for OFDM is 1/sqrt(N) or slightly less to utilize range.
+    const numSubcarriers = freqs.length;
+    if (numSubcarriers > 0) {
+      const scale = 0.8 / Math.sqrt(numSubcarriers);
+      for (let i = 0; i < result.length; i++) {
+        result[i] *= scale;
+      }
+    }
+    
+    return this.assembleSymbol(result, sampleRate);
+  }
+
   generateSymbol(real: Float32Array, imag: Float32Array, sampleRate: number): Float32Array {
     const { ofdm } = this.config;
+    const coreSamples = Math.floor(ofdm.symbolDuration * sampleRate);
+    const result = new Float32Array(coreSamples);
+    let activeSubcarriers = 0;
     
-    // 1. Direct Sine Wave Synthesis
-    // This perfectly represents the requested active subcarriers without truncation spectral leakage.
-    const symSamples = Math.floor(ofdm.symbolDuration * sampleRate);
-    const croppedSamples = new Float32Array(symSamples);
-    
-    // Extract active frequencies from complex bin array
-    let activeBins = 0;
     for (let bin = 0; bin < ofdm.fftSize / 2; bin++) {
       const re = real[bin];
       const im = imag[bin];
       if (re !== 0 || im !== 0) {
-        activeBins++;
-        // Magnitude and phase for exactly this frequency
+        activeSubcarriers++;
         const magnitude = Math.sqrt(re * re + im * im);
         const phase = Math.atan2(im, re);
         const freq = bin * (sampleRate / ofdm.fftSize);
-        
         const phaseStride = (2 * Math.PI * freq) / sampleRate;
-        for (let i = 0; i < symSamples; i++) {
-          croppedSamples[i] += magnitude * Math.cos(i * phaseStride + phase);
+        for (let i = 0; i < coreSamples; i++) {
+          result[i] += magnitude * Math.cos(i * phaseStride + phase);
         }
       }
     }
-    console.log(`[OFDMGen] Synthesized ${activeBins} active subcarriers.`);
-    console.log(`[OFDMGen] First 5 samples:`, croppedSamples.slice(0, 5));
-    
-    // Normalize if needed, though typically magnitudes map to amplitude directly.
 
-    // 2. Add Cyclic Prefix
+    if (activeSubcarriers > 0) {
+        const scale = 0.8 / Math.sqrt(activeSubcarriers);
+        for (let i = 0; i < result.length; i++) {
+          result[i] *= scale;
+        }
+    }
+    
+    return this.assembleSymbol(result, sampleRate);
+  }
+
+  private assembleSymbol(coreSamples: Float32Array, sampleRate: number): Float32Array {
+    const { ofdm } = this.config;
     const cpSamples = Math.floor(ofdm.guardInterval * sampleRate);
-    const totalSamples = symSamples + cpSamples;
+    const totalSamples = coreSamples.length + cpSamples;
     const result = new Float32Array(totalSamples);
     
-    // Copy the end of the symbol to the beginning of the CP
-    result.set(croppedSamples.slice(symSamples - cpSamples), 0);
-    // Copy the symbol
-    result.set(croppedSamples, cpSamples);
+    // Cyclic Prefix
+    result.set(coreSamples.slice(coreSamples.length - cpSamples), 0);
+    result.set(coreSamples, cpSamples);
 
-    // 3. Apply Tapering
+    // Tapering
     const taperSamples = Math.floor(TAPER_DURATION * sampleRate);
     applyRaisedCosineTaper(result, taperSamples);
 

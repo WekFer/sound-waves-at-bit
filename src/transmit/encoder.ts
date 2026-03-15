@@ -23,27 +23,44 @@ export class Encoder {
   }
 
   /**
+   * Compiles a string into audio samples (UTF-8).
+   */
+  public encodeString(text: string, sampleRate: number): EncodeResult {
+    const data = new TextEncoder().encode(text);
+    return this.encode(data, sampleRate);
+  }
+
+  /**
    * Compiles bits into audio samples.
    */
   public encode(data: Uint8Array, sampleRate: number): EncodeResult {
     const { ofdm, fec } = this.config;
     
-    // 1. Packetization & FEC
-    const dataWithCrc = appendCrc32(data);
-    const numBlocks = Math.ceil(dataWithCrc.length / fec.dataBytes);
+    // 1. Packetization, CRC per block, and FEC
+    const numBlocks = Math.ceil(data.length / fec.dataBytes);
     const encodedData = new Uint8Array(numBlocks * fec.rsN);
 
     for (let i = 0; i < numBlocks; i++) {
-        const block = new Int32Array(fec.rsN);
         const start = i * fec.dataBytes;
-        const end = Math.min(start + fec.dataBytes, dataWithCrc.length);
-        const blockData = dataWithCrc.slice(start, end);
+        const end = Math.min(start + fec.dataBytes, data.length);
+        const blockPayload = data.slice(start, end);
         
-        const paddedBlock = new Int32Array(fec.rsK);
-        paddedBlock.set(new Int32Array(Array.from(blockData)));
+        // Create block of size fec.rsK
+        const rsKBlock = new Uint8Array(fec.rsK);
+        rsKBlock.set(blockPayload, 0);
         
+        // Append CRC to the end of the payload if it's a full block,
+        // or to a fixed position? Let's use appendCrc32 logic on the payload segment
+        // and pad the rest of rsK with zeros.
+        const withCrc = appendCrc32(blockPayload);
+        // We must ensure withCrc fits in rsK. 
+        // fec.dataBytes is already rsK - 4.
+        
+        const paddedRsK = new Uint8Array(fec.rsK);
+        paddedRsK.set(withCrc, 0); // CRC will be at withCrc.length - 4
+
         const rsBlock = new Int32Array(fec.rsN);
-        rsBlock.set(paddedBlock, 0);
+        rsBlock.set(Array.from(paddedRsK), 0);
         this.rsEncoder.encode(rsBlock, fec.eccBytes);
         
         encodedData.set(new Uint8Array(Array.from(rsBlock)), i * fec.rsN);
@@ -51,13 +68,12 @@ export class Encoder {
 
     // 2. Interleaving & Scrambling
     const scrambled = new Scrambler().process(encodedData);
-    console.log(`[Encoder] Scrambled first 10 bytes: `, scrambled.slice(0, 10));
-    // For simplicity, we interleave across all blocks if they fit in a reasonable matrix
-    // Or symbol-by-symbol. Let's do it symbol-by-symbol for now as per design "across time and frequency"
-    // Actually, design says "spread continuous bits". Let's use a 2D matrix for the whole data.
-    const numBits = scrambled.length * 8;
+    
+    // Convert WHOLE scrambled buffer to bits for Interleaver
+    const scrambledBits = this.toBitArray(scrambled);
+    const numBits = scrambledBits.length;
     const numSymbols = Math.ceil(numBits / ofdm.bitsPerSymbol);
-    const interleaved = Interleaver.interleave(scrambled, numSymbols, ofdm.bitsPerSymbol);
+    const interleavedBits = Interleaver.interleaveBits(scrambledBits, numSymbols, ofdm.bitsPerSymbol);
 
     // 3. Header Generation
     const headerSamples = this.generateHeader(data.length, numBlocks, sampleRate);
@@ -72,10 +88,9 @@ export class Encoder {
     const dataSamplesList: Float32Array[] = [];
     for (let s = 0; s < numSymbols; s++) {
       const startBit = s * ofdm.bitsPerSymbol;
-      const bitBytes = interleaved.slice(Math.floor(startBit / 8), Math.ceil((startBit + ofdm.bitsPerSymbol) / 8));
-      // Modulator expects Uint8Array of bits or bytes. Let's adjust modulator.
-      const { real, imag } = this.modulateSymbol(modulator, bitBytes, s, sampleRate);
-      dataSamplesList.push(ofdmGen.generateSymbol(real, imag, sampleRate));
+      const bits = interleavedBits.slice(startBit, startBit + ofdm.bitsPerSymbol);
+      const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(bits, s, sampleRate);
+      dataSamplesList.push(ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate));
     }
 
     // 5. Concatenation
@@ -99,34 +114,35 @@ export class Encoder {
     };
   }
 
-  private modulateSymbol(modulator: Modulator, bits: Uint8Array, symbolIdx: number, sampleRate: number): { real: Float32Array; imag: Float32Array } {
+  private modulateSymbolFromBits(bits: Uint8Array, symbolIdx: number, sampleRate: number): { freqs: number[]; magnitudes: number[]; phases: number[] } {
     const { ofdm } = this.config;
-    const real = new Float32Array(ofdm.fftSize);
-    const imag = new Float32Array(ofdm.fftSize);
+    const freqs: number[] = [];
+    const magnitudes: number[] = [];
+    const phases: number[] = [];
 
     // Pilot
     for (const idx of ofdm.pilotIndices) {
-      const bin = Math.round((ofdm.freqLow + idx * ofdm.subcarrierSpacing) / (sampleRate / ofdm.fftSize));
-      modulator.setCarrierByBin(real, imag, bin, 1, 0);
+      freqs.push(ofdm.freqLow + idx * ofdm.subcarrierSpacing);
+      magnitudes.push(1.0);
+      phases.push(0.0);
     }
 
     // Data (M-FSK)
-    // Extract bits for this symbol and map to groups
-    const bitArr = this.toBitArray(bits);
     const { fskGroupSize, numDataGroups, grayTable } = ofdm;
     const bitsPerGroup = Math.log2(fskGroupSize);
 
     for (let g = 0; g < numDataGroups; g++) {
       const start = g * bitsPerGroup;
-      const groupBits = bitArr.slice(start, start + bitsPerGroup);
+      const groupBits = bits.slice(start, start + bitsPerGroup);
       const val = this.fromGrayBits(groupBits, grayTable);
       const subIdx = ofdm.dataSubcarrierIndices[g * fskGroupSize + val];
-      const bin = Math.round((ofdm.freqLow + subIdx * ofdm.subcarrierSpacing) / (sampleRate / ofdm.fftSize));
-      const phase = Math.random() * 2 * Math.PI;
-      modulator.setCarrierByBin(real, imag, bin, 1, phase);
+      
+      freqs.push(ofdm.freqLow + subIdx * ofdm.subcarrierSpacing);
+      magnitudes.push(1.0);
+      phases.push(Math.random() * 2 * Math.PI);
     }
 
-    return { real, imag };
+    return { freqs, magnitudes, phases };
   }
 
   private generateHeader(dataLen: number, numBlocks: number, sampleRate: number): Float32Array {
@@ -142,12 +158,10 @@ export class Encoder {
     headerData[3] = dataLen & 0xFF;
     headerData[4] = (numBlocks >>> 8) & 0xFF;
     headerData[5] = numBlocks & 0xFF;
-    // ... ignoring gear/fec for MVP header, assuming rx knows them
 
-    // Use a very robust modulation for header (e.g., FSK16 regardless of config)
-    // For simplicity, use the symbol-by-symbol modulation
-    const { real, imag } = this.modulateSymbol(modulator, headerData, 0, sampleRate);
-    const symbol = ofdmGen.generateSymbol(real, imag, sampleRate);
+    const headerBits = this.toBitArray(headerData);
+    const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(headerBits, 0, sampleRate);
+    const symbol = ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);
 
     // Repeat the header symbol for robustness as per design
     const result = new Float32Array(symbol.length * HEADER_SYMBOLS);

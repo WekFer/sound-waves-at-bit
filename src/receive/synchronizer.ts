@@ -21,24 +21,21 @@ export class Synchronizer {
    * Returns the index of the start of the first OFDM symbol (Reference Symbol).
    */
   public findPreamble(samples: Float32Array): number | null {
-    // 1. Detect first ChirpUp
-    const corr1 = crossCorrelate(samples, this.chirpUpTemplate);
+    // 1. Detect first ChirpUp (Search first 10 seconds for robustness in files)
+    const searchLimit = Math.min(samples.length, this.sampleRate * 10);
+    const corr1 = crossCorrelate(samples.slice(0, searchLimit), this.chirpUpTemplate);
     const peak1 = findPeak(corr1);
 
-    // Threshold detection (heuristic: 10x median or 0.1 total energy)
-    // For now use a simple threshold
-    if (peak1.value < 5.0) return null; // Very basic threshold
+    // Threshold detection is done later for all peaks
 
     // 2. Detect second ChirpUp (expected at peak1.index + chirpDuration + gapDuration)
     const expectedOffset = Math.floor((PREAMBLE_CHIRP_DURATION + PREAMBLE_CHIRP_GAP) * this.sampleRate);
-    const searchRange = Math.floor(0.05 * this.sampleRate); // 50ms search window
+    const searchRange = Math.floor(0.1 * this.sampleRate); // Increased search window to 100ms
     
     const start2 = Math.max(0, peak1.index + expectedOffset - searchRange);
     const end2 = Math.min(samples.length, peak1.index + expectedOffset + searchRange + this.chirpUpTemplate.length);
     const corr2 = crossCorrelate(samples.slice(start2, end2), this.chirpUpTemplate);
     const peak2 = findPeak(corr2);
-
-    if (peak2.value < 5.0) return null;
 
     // 3. Detect ChirpDown (expected at peak2.index + chirpDuration + gapDuration)
     const start3 = Math.max(0, start2 + peak2.index + expectedOffset - searchRange);
@@ -46,15 +43,17 @@ export class Synchronizer {
     const corr3 = crossCorrelate(samples.slice(start3, end3), this.chirpDownTemplate);
     const peak3 = findPeak(corr3);
 
-    if (peak3.value < 5.0) return null;
+    // Threshold detection
+    if (peak1.value < 0.7 || peak2.value < 0.7 || peak3.value < 0.7) {
+      console.warn(`[Sync] Peaks too low: P1=${peak1.value.toFixed(2)}, P2=${peak2.value.toFixed(2)}, P3=${peak3.value.toFixed(2)}. P1_idx=${peak1.index}`);
+      return null;
+    }
+
+    console.log(`[Sync] Synchronized! Peaks: ${peak1.value.toFixed(2)}, ${peak2.value.toFixed(2)}, ${peak3.value.toFixed(2)} at ${peak3.index}`);
 
     // 4. Calculate timing
-    // The reference symbol starts after ChirpDown (peak3) + PREAMBLE_CHIRP_DURATION
+    // The reference symbol starts immediately after ChirpDown (peak3)
     const finalChirpEnd = start3 + peak3.index + this.chirpDownTemplate.length;
-    
-    // As per TECH_v4 layout: [Silence] -> [ChirpUp1] -> [Gap] -> [ChirpUp2] -> [Gap] -> [ChirpDown] -> [RefSymbol]
-    // Note: The gap after ChirpDown is NOT mentioned in 4.2 text but the flow suggests sequential.
-    // Let's assume RefSymbol is immediately after ChirpDown.
     
     return finalChirpEnd;
   }

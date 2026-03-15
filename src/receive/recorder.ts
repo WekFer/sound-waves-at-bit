@@ -7,13 +7,20 @@ export class AudioRecorder {
   private source: MediaStreamAudioSourceNode | null = null;
   private worklet: AudioWorkletNode | null = null;
 
-  constructor(private callback: (samples: Float32Array) => void) {}
+  constructor(private callback: (samples: Float32Array) => void) { }
 
   /**
    * Starts recording from microphone.
    */
   public async start(): Promise<void> {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: 1
+      }
+    });
     this.context = new (window.AudioContext || (window as any).webkitAudioContext)({
       sampleRate: this.context?.sampleRate || 48000 // Prefer 48k
     });

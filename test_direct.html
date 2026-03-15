@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sound Waves at Bit - Direct Test</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --glass-bg: rgba(30, 41, 59, 0.7);
+            --accent-color: #38bdf8;
+            --text-color: #f1f5f9;
+            --border-radius: 16px;
+        }
+
+        body {
+            background: var(--bg-color);
+            background-attachment: fixed;
+            color: var(--text-color);
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+            margin: 0;
+            min-height: 100vh;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, #38bdf8, #818cf8);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 2rem;
+        }
+
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 2rem;
+            max-width: 1200px;
+            width: 100%;
+        }
+
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: var(--border-radius);
+            padding: 2rem;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .section-title {
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: var(--accent-color);
+            margin-bottom: 0.5rem;
+        }
+
+        textarea {
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            color: var(--text-color);
+            padding: 1rem;
+            font-family: inherit;
+            font-size: 1rem;
+            resize: vertical;
+            min-height: 120px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        textarea:focus {
+            border-color: var(--accent-color);
+        }
+
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .row {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        select, button {
+            padding: 0.75rem 1.25rem;
+            border-radius: 8px;
+            border: none;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.1s, background 0.2s, opacity 0.2s;
+        }
+
+        select {
+            background: rgba(255, 255, 255, 0.1);
+            color: var(--text-color);
+            outline: none;
+            flex: 1;
+        }
+
+        button.primary {
+            background: var(--accent-color);
+            color: #0f172a;
+        }
+
+        button.primary:hover {
+            background: #7dd3fc;
+        }
+
+        button.secondary {
+            background: rgba(255, 255, 255, 0.1);
+            color: var(--text-color);
+        }
+
+        button.secondary:hover {
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        button.ghost {
+          background: transparent;
+          border: 1px solid var(--accent-color);
+          color: var(--accent-color);
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .status {
+            font-size: 0.85rem;
+            color: #94a3b8;
+            min-height: 1.2rem;
+        }
+
+        .result-area {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        label {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #64748b;
+        }
+
+        /* Animations */
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+        .loading {
+            animation: pulse 1.5s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body>
+    <h1>Sonic Bit-Stream</h1>
+
+    <div class="container">
+        <!-- Encode Section -->
+        <div class="glass-panel" id="encode-panel">
+            <div class="section-title">TRANSMITTER</div>
+            
+            <div class="controls">
+                <button id="btn-speaker" class="secondary">1. Enable Speaker</button>
+                <label>Text to Encode</label>
+                <textarea id="encode-input" placeholder="Type message to encode..."></textarea>
+                
+                <div class="row">
+                    <select id="gear-select">
+                        <option value="1_ultra_robust">Gear 1: Ultra Robust</option>
+                        <option value="2_robust">Gear 2: Robust</option>
+                        <option value="3_balanced" selected>Gear 3: Balanced</option>
+                        <option value="4_fast">Gear 4: Fast</option>
+                        <option value="5_turbo">Gear 5: Turbo</option>
+                    </select>
+                    <button id="btn-encode" class="primary">2. Encode</button>
+                </div>
+                
+                <div class="row" id="encode-output-row" style="display: none;">
+                    <button id="btn-play" class="secondary">Play Signal</button>
+                    <button id="btn-download" class="secondary">Download WAV</button>
+                </div>
+            </div>
+            
+            <div id="encode-status" class="status"></div>
+        </div>
+
+        <!-- Decode Section -->
+        <div class="glass-panel" id="decode-panel">
+            <div class="section-title">RECEIVER</div>
+            
+            <div class="controls">
+                <button id="btn-mic" class="secondary">1. Enable Microphone</button>
+                
+                <label>Audio Source</label>
+                <div class="row">
+                    <button id="btn-upload" class="secondary" onclick="document.getElementById('file-input').click()">Upload and Decode</button>
+                    <input type="file" id="file-input" style="display: none;" accept="audio/*">
+                    <button id="btn-listen" class="primary" disabled>Click to listen and decode</button>
+                </div>
+                
+                <div class="result-area">
+                    <label>Decoded Result</label>
+                    <textarea id="decode-output" readonly placeholder="Decoded text will appear here..."></textarea>
+                </div>
+            </div>
+            
+            <div id="decode-status" class="status"></div>
+        </div>
+    </div>
+
+    <script type="module" src="./test_direct.ts"></script>
+</body>
+</html>
