@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+pnpm-lock.yaml
+
+# Build
+dist/
+*.tsbuildinfo
+
+# Documentation (Excluded per user request)
+TECH_v4.md
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,26 @@
+{
+  "name": "sound-waves-at-bit",
+  "version": "1.0.0",
+  "description": "Browser-based audio data codec library using OFDM and M-FSK",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "fft.js": "^1.0.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  },
+  "keywords": [
+    "audio",
+    "codec",
+    "ofdm",
+    "fsk",
+    "data-over-sound"
+  ],
+  "author": "",
+  "license": "MIT"
+}
