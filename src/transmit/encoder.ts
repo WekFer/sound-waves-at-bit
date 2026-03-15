@@ -4,7 +4,6 @@ import { crc32, appendCrc32 } from '../fec/crc32';
 import { Scrambler } from '../fec/scrambler';
 import { Interleaver } from '../fec/interleaver';
 import { ReedSolomonEncoder } from '../fec/reed-solomon';
-import { Modulator } from './modulator';
 import { OFDMGenerator } from './ofdm-gen';
 import { generatePreamble, generatePostamble } from './preamble-gen';
 import { HEADER_SYMBOLS } from '../core/constants';
@@ -17,8 +16,10 @@ export class Encoder {
   private config: ResolvedConfig;
   private rsEncoder: ReedSolomonEncoder;
 
-  constructor(userConfig?: SonicCodecConfig) {
-    this.config = resolveConfig(userConfig);
+  private sampleRate: number;
+  constructor(userConfig?: SonicCodecConfig, sampleRate: number = 48000) {
+    this.sampleRate = sampleRate;
+    this.config = resolveConfig(userConfig, sampleRate);
     this.rsEncoder = new ReedSolomonEncoder();
   }
 
@@ -79,7 +80,6 @@ export class Encoder {
     const headerSamples = this.generateHeader(data.length, numBlocks, sampleRate);
 
     // 4. Signal Generation
-    const modulator = new Modulator(this.config);
     const ofdmGen = new OFDMGenerator(this.config);
     
     const preamble = generatePreamble(this.config, sampleRate);
@@ -148,7 +148,6 @@ export class Encoder {
   private generateHeader(dataLen: number, numBlocks: number, sampleRate: number): Float32Array {
     const { ofdm } = this.config;
     const ofdmGen = new OFDMGenerator(this.config);
-    const modulator = new Modulator(this.config);
 
     // Header: [len (4) | blocks (2) | gearIdx (1) | fecIdx (1)] - 8 bytes
     const headerData = new Uint8Array(8);
@@ -161,7 +160,7 @@ export class Encoder {
 
     const headerBits = this.toBitArray(headerData);
     
-    const headerConfig = resolveHeaderConfig();
+    const headerConfig = resolveHeaderConfig(sampleRate);
     const headerOfdmGen = new OFDMGenerator(headerConfig);
     const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(headerConfig, headerBits, 0, sampleRate);
     const symbol = headerOfdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);

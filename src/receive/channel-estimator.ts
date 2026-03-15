@@ -9,7 +9,9 @@ export class ChannelEstimator {
   private channelGain: Float32Array;
   private fft: FFTWrapper;
 
-  constructor(private config: ResolvedConfig) {
+  private config: ResolvedConfig;
+  constructor(config: ResolvedConfig) {
+    this.config = config;
     this.fft = new FFTWrapper(config.ofdm.fftSize);
     this.channelGain = new Float32Array(config.ofdm.fftSize).fill(1.0);
   }
@@ -23,11 +25,12 @@ export class ChannelEstimator {
     const { real, imag } = this.fft.forward(samples);
     const magnitudes = this.fft.magnitude(real, imag);
 
-    // X[k] is assumed to be 1.0 magnitude for all active subcarriers
+    const binSize = sampleRate / ofdm.fftSize;
     const allIndices = [...ofdm.pilotIndices, ...ofdm.dataSubcarrierIndices];
     
     for (const idx of allIndices) {
-      const bin = Math.round((ofdm.freqLow + idx * ofdm.subcarrierSpacing) / (sampleRate / ofdm.fftSize));
+      const freq = ofdm.freqLow + idx * ofdm.subcarrierSpacing;
+      const bin = Math.round(freq / binSize);
       if (bin < magnitudes.length) {
         this.channelGain[bin] = magnitudes[bin];
       }

@@ -1,16 +1,14 @@
 import { OFDMGenerator } from '../src/transmit/ofdm-gen';
 import { Demodulator } from '../src/receive/demodulator';
 import { Encoder } from '../src/transmit/encoder';
-import { Modulator } from '../src/transmit/modulator';
 
 function testModem() {
   const sampleRate = 48000;
-  const tx = new Encoder({ gear: '3_balanced' });
+  const tx = new Encoder({ gear: '3_balanced' }, sampleRate);
   const config = (tx as any).config;
   const { ofdm } = config;
   const bitsPerSymbol = ofdm.bitsPerSymbol;
 
-  const modulator = new Modulator(config);
   const ofdmGen = new OFDMGenerator(config);
   const demodulator = new Demodulator(config);
 
@@ -19,10 +17,10 @@ function testModem() {
   for(let i=0; i<bitsPerSymbol; i++) bits[i] = (i % 7 > 3) ? 1 : 0;
 
   // 2. Modulate using the specific method in Encoder
-  const { real, imag } = (tx as any).modulateSymbolFromBits(modulator, bits, 0, sampleRate);
+  const { freqs, magnitudes, phases } = (tx as any).modulateSymbolFromBits(config, bits, 0, sampleRate);
 
   // 3. Generate Time Domain
-  const symSamplesWithCp = ofdmGen.generateSymbol(real, imag, sampleRate);
+  const symSamplesWithCp = ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);
   
   // 4. Demodulate
   const cpSamples = Math.floor(ofdm.guardInterval * sampleRate);

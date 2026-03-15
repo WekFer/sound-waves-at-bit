@@ -10,75 +10,87 @@ import { TAPER_DURATION } from '../core/constants';
 export class OFDMGenerator {
   private fft: FFTWrapper;
 
-  constructor(private config: ResolvedConfig) {
+  private config: ResolvedConfig;
+  constructor(config: ResolvedConfig) {
+    this.config = config;
     this.fft = new FFTWrapper(config.ofdm.fftSize);
   }
 
   /**
-   * Generates a time-domain OFDM symbol from complex spectrum.
-   */
-  /**
-   * Generates a time-domain OFDM symbol from lists of frequencies, magnitudes, and phases.
+   * Generates a time-domain OFDM symbol from lists of frequencies, magnitudes, and phases using IFFT.
    */
   public generateFromFreqs(freqs: number[], magnitudes: number[], phases: number[], sampleRate: number): Float32Array {
     const { ofdm } = this.config;
-    const coreSamples = Math.floor(ofdm.symbolDuration * sampleRate);
-    const result = new Float32Array(coreSamples);
+    const real = new Float32Array(ofdm.fftSize);
+    const imag = new Float32Array(ofdm.fftSize);
+
+    const binSize = sampleRate / ofdm.fftSize;
 
     for (let k = 0; k < freqs.length; k++) {
       const freq = freqs[k];
       const mag = magnitudes[k];
       const phase = phases[k];
-      const phaseStride = (2 * Math.PI * freq) / sampleRate;
-
-      for (let i = 0; i < coreSamples; i++) {
-        result[i] += mag * Math.cos(i * phaseStride + phase);
+      
+      // Map frequency to exact FFT bin
+      const bin = Math.round(freq / binSize);
+      if (bin >= 0 && bin < ofdm.fftSize) {
+          // X[k] = mag * exp(j * phase)
+          real[bin] += mag * Math.cos(phase);
+          imag[bin] += mag * Math.sin(phase);
+          
+          // Hermitian symmetry for real signal? 
+          // Actually fft.js.inverse expects complex data and returns real if we use fromComplexArray correctly?
+          // For a real signal in time domain, X[k] = conj(X[N-k])
+          if (bin > 0 && bin < ofdm.fftSize / 2) {
+              const mirrorBin = ofdm.fftSize - bin;
+              real[mirrorBin] += mag * Math.cos(-phase);
+              imag[mirrorBin] += mag * Math.sin(-phase);
+          }
       }
     }
+
+    const timeDomain = this.fft.inverse(real, imag);
     
     // Normalization to prevent clipping
-    // The peak of a sum of N sine waves is N. 
-    // A safer normalization for OFDM is 1/sqrt(N) or slightly less to utilize range.
-    const numSubcarriers = freqs.length;
-    if (numSubcarriers > 0) {
-      const scale = 0.8 / Math.sqrt(numSubcarriers);
-      for (let i = 0; i < result.length; i++) {
-        result[i] *= scale;
+    // After 1/N scaling in IFFT, each carrier with magnitude 1.0 has amplitude 2/N.
+    // Total peak is roughly sqrt(N_active) * (2/N). 
+    // We want peak ≈ 0.8, so scale by 0.8 / [sqrt(N_active) * (2/N)] = 0.4 * N / sqrt(N_active)
+    const activeSubcarriers = freqs.length;
+    if (activeSubcarriers > 0) {
+      const scale = (0.4 * ofdm.fftSize) / Math.sqrt(activeSubcarriers);
+      for (let i = 0; i < timeDomain.length; i++) {
+        timeDomain[i] *= scale;
       }
     }
     
-    return this.assembleSymbol(result, sampleRate);
+    return this.assembleSymbol(timeDomain, sampleRate);
   }
 
   generateSymbol(real: Float32Array, imag: Float32Array, sampleRate: number): Float32Array {
     const { ofdm } = this.config;
-    const coreSamples = Math.floor(ofdm.symbolDuration * sampleRate);
-    const result = new Float32Array(coreSamples);
-    let activeSubcarriers = 0;
     
+    // Ensure Hermitian symmetry for real output if only first half is provided
+    for (let bin = 1; bin < ofdm.fftSize / 2; bin++) {
+      const mirrorBin = ofdm.fftSize - bin;
+      real[mirrorBin] = real[bin];
+      imag[mirrorBin] = -imag[bin];
+    }
+
+    const timeDomain = this.fft.inverse(real, imag);
+    
+    let activeSubcarriers = 0;
     for (let bin = 0; bin < ofdm.fftSize / 2; bin++) {
-      const re = real[bin];
-      const im = imag[bin];
-      if (re !== 0 || im !== 0) {
-        activeSubcarriers++;
-        const magnitude = Math.sqrt(re * re + im * im);
-        const phase = Math.atan2(im, re);
-        const freq = bin * (sampleRate / ofdm.fftSize);
-        const phaseStride = (2 * Math.PI * freq) / sampleRate;
-        for (let i = 0; i < coreSamples; i++) {
-          result[i] += magnitude * Math.cos(i * phaseStride + phase);
-        }
-      }
+        if (real[bin] !== 0 || imag[bin] !== 0) activeSubcarriers++;
     }
 
     if (activeSubcarriers > 0) {
-        const scale = 0.8 / Math.sqrt(activeSubcarriers);
-        for (let i = 0; i < result.length; i++) {
-          result[i] *= scale;
+        const scale = (0.4 * ofdm.fftSize) / Math.sqrt(activeSubcarriers);
+        for (let i = 0; i < timeDomain.length; i++) {
+          timeDomain[i] *= scale;
         }
     }
     
-    return this.assembleSymbol(result, sampleRate);
+    return this.assembleSymbol(timeDomain, sampleRate);
   }
 
   private assembleSymbol(coreSamples: Float32Array, sampleRate: number): Float32Array {

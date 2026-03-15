@@ -60,7 +60,12 @@ export class FFTWrapper {
     const complexOutput = this.fft.createComplexArray();
     this.fft.inverseTransform(complexOutput, complexInput);
 
-    return this.fft.fromComplexArray(complexOutput);
+    const res = this.fft.fromComplexArray(complexOutput);
+    // fft.js inverseTransform does not scale by size, we must do it manually
+    for (let i = 0; i < res.length; i++) {
+      res[i] /= this.size;
+    }
+    return res;
   }
 
   /**

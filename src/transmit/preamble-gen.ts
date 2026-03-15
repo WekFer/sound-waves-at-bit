@@ -9,10 +9,11 @@ import { resolveHeaderConfig } from '../core/config';
  */
 
 export function generatePreamble(config: ResolvedConfig, sampleRate: number): Float32Array {
-  const { ofdm } = config;
+  const hConfig = resolveHeaderConfig(sampleRate);
+  const { ofdm: hOfdm } = hConfig;
   const silence = new Float32Array(Math.floor(PREAMBLE_SILENCE * sampleRate));
-  const chirpUp = generateChirp(ofdm.freqLow, ofdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, false);
-  const chirpDown = generateChirp(ofdm.freqLow, ofdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
+  const chirpUp = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, false);
+  const chirpDown = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
   const gap = new Float32Array(Math.floor(PREAMBLE_CHIRP_GAP * sampleRate));
 
   // Structure: [Silence] -> [ChirpUp] -> [Gap] -> [ChirpUp] -> [Gap] -> [ChirpDown] -> [RefSymbol]
@@ -34,8 +35,9 @@ export function generatePreamble(config: ResolvedConfig, sampleRate: number): Fl
 }
 
 export function generatePostamble(config: ResolvedConfig, sampleRate: number): Float32Array {
-  const { ofdm } = config;
-  const chirpDown = generateChirp(ofdm.freqLow, ofdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
+  const hConfig = resolveHeaderConfig(sampleRate);
+  const { ofdm: hOfdm } = hConfig;
+  const chirpDown = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
   const gap = new Float32Array(Math.floor(PREAMBLE_CHIRP_GAP * sampleRate));
   
   const totalLength = (chirpDown.length * 2) + gap.length;

@@ -1,11 +1,12 @@
 import { Encoder } from '../src/transmit/encoder';
 import { Decoder } from '../src/receive/decoder';
+import process from 'process';
 
 async function testHeaderRobustness() {
   const sampleRate = 48000;
   
   // 1. Sender uses Gear '1_ultra_robust'
-  const encoder = new Encoder({ gear: '1_ultra_robust' });
+  const encoder = new Encoder({ gear: '1_ultra_robust' }, sampleRate);
   const testData = new TextEncoder().encode("Hello Robust Header!");
   const { samples } = encoder.encode(testData, sampleRate);
 

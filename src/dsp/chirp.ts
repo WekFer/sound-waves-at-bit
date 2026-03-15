@@ -60,7 +60,9 @@ export function crossCorrelate(signal: Float32Array, template: Float32Array): Fl
     }
     
     const denom = Math.sqrt(Math.max(0, windowEnergy)) * templateNorm;
-    const ncc = denom > 1e-10 ? dotProduct / denom : 0;
+    // Stability: If window energy is extremely low (silence), NCC is effectively 0
+    // Use a slightly higher threshold than 1e-10 to avoid noise-floor explosions
+    const ncc = denom > 1e-6 ? dotProduct / denom : 0;
     result[i] = ncc;
 
     // Update window energy for next step

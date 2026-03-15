@@ -4,14 +4,14 @@ import { DEFAULT_INTEGRITY_THRESHOLD, PILOT_INTERVAL, FEC_PARAMS, GEARS, HEADER_
 /**
  * Resolves the configuration for the robust header.
  */
-export function resolveHeaderConfig(): ResolvedConfig {
+export function resolveHeaderConfig(sampleRate: number = 48000): ResolvedConfig {
   return resolveConfig({
     symbolDuration: HEADER_CONFIG.symbolDuration,
     guardInterval: HEADER_CONFIG.guardInterval,
     modulation: HEADER_CONFIG.modulation,
     freqRange: [HEADER_CONFIG.freqLow, HEADER_CONFIG.freqHigh],
     fecLevel: 'L', // FEC is actually not used for header in current implementation, but we need a valid level
-  });
+  }, sampleRate);
 }
 
 /**
@@ -34,22 +34,38 @@ function generateGrayTable(m: number): number[][] {
 
 /**
  * Resolves full internal configuration.
+ * Aligns symbol duration to match FFT bin spacing for efficiency.
  */
-export function resolveConfig(userConfig?: SonicCodecConfig): ResolvedConfig {
+export function resolveConfig(userConfig?: SonicCodecConfig, sampleRate: number = 48000): ResolvedConfig {
   const gearName = userConfig?.gear || '3_balanced';
   const gearPreset = (GEARS as any)[gearName] || GEARS['3_balanced'];
 
-  const symbolDuration = userConfig?.symbolDuration ?? gearPreset.symbolDuration;
+  const targetSymbolDuration = userConfig?.symbolDuration ?? gearPreset.symbolDuration;
   const guardInterval = userConfig?.guardInterval ?? gearPreset.guardInterval;
   const modulation = userConfig?.modulation ?? gearPreset.modulation;
   const fecLevel = userConfig?.fecLevel ?? gearPreset.fecLevel;
   const freqRange = userConfig?.freqRange ?? gearPreset.freqRange;
 
-  const subcarrierSpacing = 1 / symbolDuration;
-  const freqLow = freqRange[0];
-  const freqHigh = freqRange[1];
+  // Enforce FFT-aligned symbol duration
+  // minSamples = symbolDuration * sampleRate
+  // fftSize = next power of 2 >= minSamples
+  const minSamples = targetSymbolDuration * sampleRate;
+  let fftSize = 512;
+  while (fftSize < minSamples) fftSize <<= 1;
+
+  // Recalculate actual parameters from fftSize
+  const actualSymbolDuration = fftSize / sampleRate;
+  const actualSubcarrierSpacing = sampleRate / fftSize;
+  
+  // Align frequency range to bin boundaries to prevent leakage
+  const freqLow = Math.ceil(freqRange[0] / actualSubcarrierSpacing) * actualSubcarrierSpacing;
+  const freqHigh = Math.floor(freqRange[1] / actualSubcarrierSpacing) * actualSubcarrierSpacing;
   const bandwidth = freqHigh - freqLow;
-  const numSubcarriers = Math.floor(bandwidth / subcarrierSpacing);
+  const numSubcarriers = Math.floor(bandwidth / actualSubcarrierSpacing);
+
+  // Align guard interval to integer samples for accurate CP extraction
+  const cpSamples = Math.round(guardInterval * sampleRate);
+  const actualGuardInterval = cpSamples / sampleRate;
 
   const pilotIndices: number[] = [];
   const dataSubcarrierIndices: number[] = [];
@@ -67,18 +83,10 @@ export function resolveConfig(userConfig?: SonicCodecConfig): ResolvedConfig {
   const bitsPerGroup = modulation === 'OOK' ? 1 : Math.log2(fskGroupSize);
   const bitsPerSymbol = numDataGroups * bitsPerGroup;
 
-  // Find next power of 2 for FFT size based on minimum frequency resolution
-  // We need at least 1 bin per subcarrier spacing (e.g. 20Hz spacing needs Fs/N <= 20)
-  // Since resolveConfig doesn't know sampleRate, we assume a worst-case standard max sampleRate of 48000
-  const maxAssumedSampleRate = 48000;
-  const minFFTSize = maxAssumedSampleRate / subcarrierSpacing;
-  let fftSize = 512;
-  while (fftSize < minFFTSize) fftSize <<= 1;
-
   const ofdm: OFDMConfig = {
-    symbolDuration,
-    guardInterval,
-    subcarrierSpacing,
+    symbolDuration: actualSymbolDuration,
+    guardInterval: actualGuardInterval,
+    subcarrierSpacing: actualSubcarrierSpacing,
     freqLow,
     freqHigh,
     numSubcarriers,

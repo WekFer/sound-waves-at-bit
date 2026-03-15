@@ -1,6 +1,7 @@
 import { ResolvedConfig } from '../core/types';
 import { generateChirp, crossCorrelate, findPeak } from '../dsp/chirp';
 import { PREAMBLE_CHIRP_DURATION, PREAMBLE_CHIRP_GAP } from '../core/constants';
+import { resolveHeaderConfig } from '../core/config.ts';
 
 /**
  * Preamble Synchronizer.
@@ -10,10 +11,15 @@ export class Synchronizer {
   private chirpUpTemplate: Float32Array;
   private chirpDownTemplate: Float32Array;
 
-  constructor(private config: ResolvedConfig, private sampleRate: number) {
-    const { ofdm } = config;
-    this.chirpUpTemplate = generateChirp(ofdm.freqLow, ofdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, false);
-    this.chirpDownTemplate = generateChirp(ofdm.freqLow, ofdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
+  private config: ResolvedConfig;
+  private sampleRate: number;
+  constructor(config: ResolvedConfig, sampleRate: number) {
+    this.config = config;
+    this.sampleRate = sampleRate;
+    const hConfig = resolveHeaderConfig(sampleRate);
+    const { ofdm: hOfdm } = hConfig;
+    this.chirpUpTemplate = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, false);
+    this.chirpDownTemplate = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
   }
 
   /**
@@ -44,7 +50,7 @@ export class Synchronizer {
     const peak3 = findPeak(corr3);
 
     // Threshold detection
-    if (peak1.value < 0.7 || peak2.value < 0.7 || peak3.value < 0.7) {
+    if (peak1.value < 0.5 || peak2.value < 0.5 || peak3.value < 0.5) {
       console.warn(`[Sync] Peaks too low: P1=${peak1.value.toFixed(2)}, P2=${peak2.value.toFixed(2)}, P3=${peak3.value.toFixed(2)}. P1_idx=${peak1.index}`);
       return null;
     }

@@ -17,8 +17,10 @@ export class Decoder {
   private synchronizer: Synchronizer;
   private rsDecoder: ReedSolomonDecoder;
 
-  constructor(userConfig?: SonicCodecConfig, private sampleRate: number = 44100) {
-    this.config = resolveConfig(userConfig);
+  private sampleRate: number;
+  constructor(userConfig?: SonicCodecConfig, sampleRate: number = 44100) {
+    this.sampleRate = sampleRate;
+    this.config = resolveConfig(userConfig, sampleRate);
     this.synchronizer = new Synchronizer(this.config, sampleRate);
     this.rsDecoder = new ReedSolomonDecoder();
   }
@@ -47,7 +49,7 @@ export class Decoder {
     }
 
     // 2. Channel Estimation (Preamble's Reference Symbol uses Header Config)
-    const headerConfig = resolveHeaderConfig();
+    const headerConfig = resolveHeaderConfig(this.sampleRate);
     const hOfdm = headerConfig.ofdm;
     const hCpSamples = Math.floor(hOfdm.guardInterval * this.sampleRate);
     const hCoreSamples = Math.floor(hOfdm.symbolDuration * this.sampleRate);
@@ -202,7 +204,7 @@ export class Decoder {
   }
 
   private decodeHeader(samples: Float32Array, headerStart: number): { dataLen: number; numBlocks: number } | null {
-    const headerConfig = resolveHeaderConfig();
+    const headerConfig = resolveHeaderConfig(this.sampleRate);
     const { ofdm } = headerConfig;
     const demodulator = new Demodulator(headerConfig);
     const symbolSamples = Math.floor((ofdm.symbolDuration + ofdm.guardInterval) * this.sampleRate);

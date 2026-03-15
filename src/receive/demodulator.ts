@@ -8,7 +8,9 @@ import { FFTWrapper } from '../dsp/fft';
 export class Demodulator {
   private fft: FFTWrapper;
 
-  constructor(private config: ResolvedConfig) {
+  private config: ResolvedConfig;
+  constructor(config: ResolvedConfig) {
+    this.config = config;
     this.fft = new FFTWrapper(config.ofdm.fftSize);
   }
 
@@ -23,19 +25,11 @@ export class Demodulator {
     const bitStream = new Uint8Array(bitsPerSymbol);
     const confidences = new Float32Array(numDataGroups);
 
-    // Exact single-bin DFT (Goertzel/Dot Product) for the precise frequencies
-    // over exactly the core symbol length (which guarantees orthogonality).
-    const getEnergyAtFreq = (freq: number): number => {
-      let re = 0;
-      let im = 0;
-      const phaseStride = (2 * Math.PI * freq) / sampleRate;
-      for (let i = 0; i < samples.length; i++) {
-        const phase = i * phaseStride;
-        re += samples[i] * Math.cos(phase);
-        im -= samples[i] * Math.sin(phase);
-      }
-      return Math.sqrt(re * re + im * im);
-    };
+    // Single FFT for the whole symbol
+    const { real, imag } = this.fft.forward(samples);
+    const magnitudes = this.fft.magnitude(real, imag);
+    
+    const binSize = sampleRate / ofdm.fftSize;
 
     for (let g = 0; g < numDataGroups; g++) {
       let maxEnergy = -1;
@@ -46,10 +40,13 @@ export class Demodulator {
         const subIdx = ofdm.dataSubcarrierIndices[g * fskGroupSize + i];
         const freq = ofdm.freqLow + subIdx * ofdm.subcarrierSpacing;
         
-        let energy = getEnergyAtFreq(freq);
+        const bin = Math.round(freq / binSize);
+        let energy = (bin >= 0 && bin < magnitudes.length) ? magnitudes[bin] : 0;
         
-        // Equalization (Optional/Simplistic)
-        if (equalizationMagnitudes) { /* Not implemented fully for exact DFT */ }
+        // Equalization
+        if (equalizationMagnitudes) {
+           energy /= (equalizationMagnitudes[bin] || 1.0);
+        }
         
         groupEnergies.push(energy);
 
