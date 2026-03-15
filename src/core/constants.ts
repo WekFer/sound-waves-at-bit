@@ -10,6 +10,15 @@ export const PREAMBLE_CHIRP_GAP = 0.05; // 50ms
 
 export const HEADER_SYMBOLS = 2; // Number of header symbols
 
+export const HEADER_CONFIG = {
+  symbolDuration: 0.1,       // 长符号，抗多径
+  guardInterval: 0.02,
+  freqLow: 1500,
+  freqHigh: 3500,            // 窄带，手机扬声器友好
+  modulation: 'FSK2' as const, // 最简单的二进制 FSK
+  // 每 bit 用 2 个子载波（一高一低），极其鲁棒
+};
+
 export const POSTAMBLE_CHIRP_COUNT = 2;
 export const POSTAMBLE_SILENCE = 0.1;
 

@@ -1,5 +1,5 @@
 import { ResolvedConfig, SonicCodecConfig, DecodeResult, IntegrityReport } from '../core/types';
-import { resolveConfig } from '../core/config';
+import { resolveConfig, resolveHeaderConfig } from '../core/config';
 import { Synchronizer } from './synchronizer';
 import { ChannelEstimator } from './channel-estimator';
 import { Demodulator } from './demodulator';
@@ -46,19 +46,21 @@ export class Decoder {
       return this.failResult();
     }
 
-    // 2. Channel Estimation
-    const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
-    const coreSamples = Math.floor(ofdm.symbolDuration * this.sampleRate);
-    const symbolSamples = coreSamples + cpSamples;
+    // 2. Channel Estimation (Preamble's Reference Symbol uses Header Config)
+    const headerConfig = resolveHeaderConfig();
+    const hOfdm = headerConfig.ofdm;
+    const hCpSamples = Math.floor(hOfdm.guardInterval * this.sampleRate);
+    const hCoreSamples = Math.floor(hOfdm.symbolDuration * this.sampleRate);
+    const hSymbolSamples = hCoreSamples + hCpSamples;
 
-    const estimator = new ChannelEstimator(this.config);
-    // Skips Cyclic Prefix for channel estimation
-    const refSamples = samples.slice(refStart + cpSamples, refStart + symbolSamples);
+    const estimator = new ChannelEstimator(headerConfig);
+    // Skips Cyclic Prefix for channel estimation (of the reference symbol)
+    const refSamples = samples.slice(refStart + hCpSamples, refStart + hSymbolSamples);
     estimator.estimateFromReference(refSamples, this.sampleRate);
 
     // 3. Header Decoding
-    // headerStart follows ref symbol (core+cp)
-    const headerStart = refStart + symbolSamples;
+    // headerStart follows ref symbol (hSymbolSamples)
+    const headerStart = refStart + hSymbolSamples;
     
     // Extract block count from header
     const headerInfo = this.decodeHeader(samples, headerStart);
@@ -69,11 +71,13 @@ export class Decoder {
         console.warn(`[Decoder] Header decode failed, using expectedBlocks=${expectedBlocks}`);
     }
 
-    const dataStart = headerStart + symbolSamples * 2; // Assuming 2 symbols
+    const dataStart = headerStart + hSymbolSamples * 2; // Fixed 2 symbols for header
     
     // 4. Data Demodulation
     const demodulator = new Demodulator(this.config);
-    // Reuse symbolSamples from above
+    const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
+    const coreSamples = Math.floor(ofdm.symbolDuration * this.sampleRate);
+    const symbolSamples = coreSamples + cpSamples;
     
     // Calculate exact symbol count from expectedBlocks
     const numBlocks = expectedBlocks;
@@ -198,8 +202,9 @@ export class Decoder {
   }
 
   private decodeHeader(samples: Float32Array, headerStart: number): { dataLen: number; numBlocks: number } | null {
-    const { ofdm } = this.config;
-    const demodulator = new Demodulator(this.config);
+    const headerConfig = resolveHeaderConfig();
+    const { ofdm } = headerConfig;
+    const demodulator = new Demodulator(headerConfig);
     const symbolSamples = Math.floor((ofdm.symbolDuration + ofdm.guardInterval) * this.sampleRate);
     const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
 

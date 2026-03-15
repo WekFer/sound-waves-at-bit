@@ -2,6 +2,7 @@ import { generateChirp } from '../dsp/chirp';
 import { ResolvedConfig } from '../core/types';
 import { PREAMBLE_SILENCE, PREAMBLE_CHIRP_DURATION, PREAMBLE_CHIRP_GAP } from '../core/constants';
 import { OFDMGenerator } from './ofdm-gen';
+import { resolveHeaderConfig } from '../core/config';
 
 /**
  * Preamble and Postamble generation.
@@ -15,7 +16,7 @@ export function generatePreamble(config: ResolvedConfig, sampleRate: number): Fl
   const gap = new Float32Array(Math.floor(PREAMBLE_CHIRP_GAP * sampleRate));
 
   // Structure: [Silence] -> [ChirpUp] -> [Gap] -> [ChirpUp] -> [Gap] -> [ChirpDown] -> [RefSymbol]
-  const refSymbol = generateReferenceSymbol(config, sampleRate);
+  const refSymbol = generateReferenceSymbol(sampleRate);
 
   const totalLength = silence.length + (chirpUp.length * 2) + chirpDown.length + (gap.length * 2) + refSymbol.length;
   const preamble = new Float32Array(totalLength);
@@ -48,9 +49,10 @@ export function generatePostamble(config: ResolvedConfig, sampleRate: number): F
   return postamble;
 }
 
-function generateReferenceSymbol(config: ResolvedConfig, sampleRate: number): Float32Array {
-  const { ofdm } = config;
-  const ofdmGen = new OFDMGenerator(config);
+function generateReferenceSymbol(sampleRate: number): Float32Array {
+  const headerConfig = resolveHeaderConfig();
+  const { ofdm } = headerConfig;
+  const ofdmGen = new OFDMGenerator(headerConfig);
 
   const freqs: number[] = [];
   const magnitudes: number[] = [];

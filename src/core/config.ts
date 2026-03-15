@@ -1,5 +1,18 @@
 import { ResolvedConfig, SonicCodecConfig, OFDMConfig, FECConfig } from './types';
-import { DEFAULT_INTEGRITY_THRESHOLD, PILOT_INTERVAL, FEC_PARAMS, GEARS } from './constants';
+import { DEFAULT_INTEGRITY_THRESHOLD, PILOT_INTERVAL, FEC_PARAMS, GEARS, HEADER_CONFIG } from './constants';
+
+/**
+ * Resolves the configuration for the robust header.
+ */
+export function resolveHeaderConfig(): ResolvedConfig {
+  return resolveConfig({
+    symbolDuration: HEADER_CONFIG.symbolDuration,
+    guardInterval: HEADER_CONFIG.guardInterval,
+    modulation: HEADER_CONFIG.modulation,
+    freqRange: [HEADER_CONFIG.freqLow, HEADER_CONFIG.freqHigh],
+    fecLevel: 'L', // FEC is actually not used for header in current implementation, but we need a valid level
+  });
+}
 
 /**
  * Generates Gray code table for M-FSK.

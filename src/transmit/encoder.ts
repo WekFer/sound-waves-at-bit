@@ -1,5 +1,5 @@
 import { ResolvedConfig, SonicCodecConfig, EncodeResult } from '../core/types';
-import { resolveConfig } from '../core/config';
+import { resolveConfig, resolveHeaderConfig } from '../core/config';
 import { crc32, appendCrc32 } from '../fec/crc32';
 import { Scrambler } from '../fec/scrambler';
 import { Interleaver } from '../fec/interleaver';
@@ -89,7 +89,7 @@ export class Encoder {
     for (let s = 0; s < numSymbols; s++) {
       const startBit = s * ofdm.bitsPerSymbol;
       const bits = interleavedBits.slice(startBit, startBit + ofdm.bitsPerSymbol);
-      const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(bits, s, sampleRate);
+      const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(this.config, bits, s, sampleRate);
       dataSamplesList.push(ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate));
     }
 
@@ -114,8 +114,8 @@ export class Encoder {
     };
   }
 
-  private modulateSymbolFromBits(bits: Uint8Array, symbolIdx: number, sampleRate: number): { freqs: number[]; magnitudes: number[]; phases: number[] } {
-    const { ofdm } = this.config;
+  private modulateSymbolFromBits(config: ResolvedConfig, bits: Uint8Array, symbolIdx: number, sampleRate: number): { freqs: number[]; magnitudes: number[]; phases: number[] } {
+    const { ofdm } = config;
     const freqs: number[] = [];
     const magnitudes: number[] = [];
     const phases: number[] = [];
@@ -160,8 +160,11 @@ export class Encoder {
     headerData[5] = numBlocks & 0xFF;
 
     const headerBits = this.toBitArray(headerData);
-    const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(headerBits, 0, sampleRate);
-    const symbol = ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);
+    
+    const headerConfig = resolveHeaderConfig();
+    const headerOfdmGen = new OFDMGenerator(headerConfig);
+    const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(headerConfig, headerBits, 0, sampleRate);
+    const symbol = headerOfdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);
 
     // Repeat the header symbol for robustness as per design
     const result = new Float32Array(symbol.length * HEADER_SYMBOLS);
