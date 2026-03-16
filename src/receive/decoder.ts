@@ -18,7 +18,7 @@ export class Decoder {
   private rsDecoder: ReedSolomonDecoder;
 
   private sampleRate: number;
-  constructor(userConfig?: SonicCodecConfig, sampleRate: number = 44100) {
+  constructor(userConfig?: SonicCodecConfig, sampleRate: number = 48000) {
     this.sampleRate = sampleRate;
     this.config = resolveConfig(userConfig, sampleRate);
     this.synchronizer = new Synchronizer(this.config, sampleRate);
@@ -48,27 +48,23 @@ export class Decoder {
       return this.failResult();
     }
 
-    // 2. Channel Estimation (Preamble's Reference Symbol uses Header Config)
+    // 2. Setup Header Config
     const headerConfig = resolveHeaderConfig(this.sampleRate);
     const hOfdm = headerConfig.ofdm;
     const hCpSamples = Math.floor(hOfdm.guardInterval * this.sampleRate);
     const hCoreSamples = Math.floor(hOfdm.symbolDuration * this.sampleRate);
     const hSymbolSamples = hCoreSamples + hCpSamples;
 
-    const estimator = new ChannelEstimator(headerConfig);
-    // Skips Cyclic Prefix for channel estimation (of the reference symbol)
-    const refSamples = samples.slice(refStart + hCpSamples, refStart + hSymbolSamples);
-    estimator.estimateFromReference(refSamples, this.sampleRate);
-
-    // 3. Header Decoding
-    // headerStart follows ref symbol (hSymbolSamples)
-    const headerStart = refStart + hSymbolSamples;
+    let dataLen = 0;
+    // Header starts immediately at the sync point (after last preamble gap)
+    const headerStart = refStart.startPos;
     
-    // Extract block count from header
+    // 3. Header Decoding
     const headerInfo = this.decodeHeader(samples, headerStart);
     if (headerInfo) {
         console.log(`[Decoder] Header detected: dataLen=${headerInfo.dataLen}, numBlocks=${headerInfo.numBlocks}`);
         expectedBlocks = headerInfo.numBlocks;
+        dataLen = headerInfo.dataLen;
     } else {
         console.warn(`[Decoder] Header decode failed, using expectedBlocks=${expectedBlocks}`);
     }
@@ -177,13 +173,18 @@ export class Decoder {
     const success = completeness >= this.config.integrityThreshold;
     
     // Concatenate recovered blocks
-    const finalDataLength = recoveredData.reduce((acc, d) => acc + d.length, 0);
-    const finalData = new Uint8Array(finalDataLength);
+    const rawFinalDataLength = recoveredData.reduce((acc, d) => acc + d.length, 0);
+    const rawFinalData = new Uint8Array(rawFinalDataLength);
     let offset = 0;
     for (const d of recoveredData) {
-      finalData.set(d, offset);
+      rawFinalData.set(d, offset);
       offset += d.length;
     }
+
+    // Trim to exact data Len if header was present
+    const finalData = (dataLen > 0 && dataLen <= rawFinalData.length) 
+        ? rawFinalData.slice(0, dataLen) 
+        : rawFinalData;
 
     return {
       success,

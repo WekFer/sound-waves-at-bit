@@ -1,6 +1,8 @@
 /**
  * Chirp signal generation and detection.
  */
+export { applyRaisedCosineTaper } from './window';
+import { applyRaisedCosineTaper } from './window';
 
 /**
  * Generates a linear chirp signal.
@@ -26,6 +28,43 @@ export function generateChirp(
   }
 
   return samples;
+}
+
+/**
+ * Generates a windowed chirp signal.
+ */
+export function generateWindowedChirp(
+  fLow: number,
+  fHigh: number,
+  duration: number,
+  sampleRate: number,
+  isReverse: boolean = false,
+  taperDuration: number = 0.002
+): Float32Array {
+  const samples = generateChirp(fLow, fHigh, duration, sampleRate, isReverse);
+  const taperSamples = Math.floor(taperDuration * sampleRate);
+  applyRaisedCosineTaper(samples, taperSamples);
+  return samples;
+}
+
+/**
+ * Generates a dual chirp (up + down叠加).
+ */
+export function generateDualChirp(
+  fLow: number,
+  fHigh: number,
+  duration: number,
+  sampleRate: number,
+  taperDuration: number = 0.002
+): Float32Array {
+  const up = generateWindowedChirp(fLow, fHigh, duration, sampleRate, false, taperDuration);
+  const down = generateWindowedChirp(fLow, fHigh, duration, sampleRate, true, taperDuration);
+  
+  const combined = new Float32Array(up.length);
+  for (let i = 0; i < up.length; i++) {
+    combined[i] = (up[i] + down[i]) * 0.5;
+  }
+  return combined;
 }
 
 /**

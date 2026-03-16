@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ambient Noise Analysis</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --bg: #0f172a;
+            --card: #1e293b;
+            --text: #f8fafc;
+        }
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            max-width: 900px;
+            margin: 2rem auto;
+            padding: 0 1rem;
+        }
+        h1 { font-weight: 800; letter-spacing: -0.025em; color: #818cf8; }
+        .card {
+            background: var(--card);
+            padding: 1.5rem;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            margin-bottom: 1.5rem;
+        }
+        button {
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            border: none;
+            background: var(--primary);
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        button:hover { filter: brightness(1.1); }
+        button:disabled { background: #475569; }
+        
+        canvas {
+            width: 100%;
+            height: 400px;
+            background: #000;
+            border-radius: 0.5rem;
+            margin-top: 1rem;
+        }
+        .info {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-top: 1rem;
+            font-family: monospace;
+        }
+        .log {
+            background: #000;
+            color: #4ade80;
+            font-family: 'Fira Code', monospace;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            height: 150px;
+            overflow-y: auto;
+            font-size: 0.85rem;
+            margin-top: 1rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Ambient Noise Spectrum Analysis</h1>
+    <p>Capture 1 second of audio to analyze the background noise profile (200Hz - 10kHz).</p>
+    
+    <div class="card">
+        <div style="margin-bottom: 1rem;">
+            <label for="deviceSelect" style="display: block; margin-bottom: 0.5rem; font-size: 0.9rem; color: #94a3b8;">Select Microphone:</label>
+            <select id="deviceSelect" style="width: 100%; padding: 0.5rem; border-radius: 0.4rem; background: #0f172a; color: white; border: 1px solid #334155;">
+                <option value="">Default Microphone</option>
+            </select>
+        </div>
+        
+        <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 1rem;">
+            <button id="btnCapture">Start 1s Capture</button>
+            <button id="btnPlay" class="secondary" disabled style="background: #10b981;">Play Last Capture</button>
+            <div style="flex-grow: 1; height: 10px; background: #000; border-radius: 5px; overflow: hidden; border: 1px solid #334155;">
+                <div id="meterBar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #4ade80, #facc15, #f87171); transition: width 0.1s;"></div>
+            </div>
+        </div>
+        <div id="status" style="font-weight: bold;">Ready</div>
+        
+        <canvas id="spectrumCanvas"></canvas>
+        
+        <div class="info">
+            <div>Avg Floor: <span id="valAvgFloor">-</span> dB</div>
+            <div>Peak Freq: <span id="valPeakFreq">-</span> Hz (<span id="valPeakVal">-</span> dB)</div>
+        </div>
+    </div>
+
+    <div id="log" class="log-container log"></div>
+
+    <script type="module" src="./test_noise.ts"></script>
+</body>
+</html>

@@ -12,9 +12,10 @@ export class AudioRecorder {
   /**
    * Starts recording from microphone.
    */
-  public async start(): Promise<void> {
+  public async start(deviceId?: string): Promise<void> {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
@@ -22,8 +23,12 @@ export class AudioRecorder {
       }
     });
     this.context = new (window.AudioContext || (window as any).webkitAudioContext)({
-      sampleRate: this.context?.sampleRate || 48000 // Prefer 48k
+      sampleRate: 48000 // Force 48k for consistency, or let browser decide
     });
+
+    if (this.context.state === 'suspended') {
+      await this.context.resume();
+    }
 
     // In a real production app, the worklet code should be in a separate file.
     // Here we use a Blob to inline it for simplicity in MVP.

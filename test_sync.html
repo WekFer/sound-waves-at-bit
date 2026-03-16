@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sync Detection Optimization Test</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --bg: #0f172a;
+            --card: #1e293b;
+            --text: #f8fafc;
+        }
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            max-width: 800px;
+            margin: 2rem auto;
+            padding: 0 1rem;
+        }
+        h1 { font-weight: 800; letter-spacing: -0.025em; color: #818cf8; }
+        .card {
+            background: var(--card);
+            padding: 1.5rem;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            margin-bottom: 1.5rem;
+        }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }
+        button {
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            border: none;
+            background: var(--primary);
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        button:hover { filter: brightness(1.1); transform: translateY(-1px); }
+        button:disabled { background: #475569; cursor: not-allowed; }
+        input {
+            padding: 0.75rem;
+            border-radius: 0.5rem;
+            border: 1px solid #334155;
+            background: #0f172a;
+            color: white;
+            width: 120px;
+        }
+        .log {
+            background: #000;
+            color: #4ade80;
+            font-family: 'Fira Code', monospace;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            height: 300px;
+            overflow-y: auto;
+            font-size: 0.9rem;
+        }
+        .status { margin-bottom: 0.5rem; font-weight: bold; }
+        .success { color: #4ade80; }
+        .warning { color: #fbbf24; }
+        .error { color: #f87171; }
+        .param-group { margin-bottom: 1rem; }
+        .param-group label { display: block; margin-bottom: 0.5rem; font-size: 0.9rem; color: #94a3b8; }
+        .slider-container { display: flex; align-items: center; gap: 1rem; }
+        input[type="range"] { flex-grow: 1; height: 6px; border-radius: 3px; accent-color: var(--primary); }
+        .value-display { font-family: monospace; min-width: 60px; text-align: right; color: var(--primary); font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>Sync Optimization Test</h1>
+    
+    <div class="card">
+        <div class="param-group">
+            <label>1. Chirp Duration (ms):</label>
+            <div class="slider-container">
+                <input type="range" id="chirpDuration" min="20" max="500" value="150" step="5">
+                <span class="value-display" id="valChirpDuration">150ms</span>
+            </div>
+        </div>
+
+        <div class="param-group">
+            <label>2. Detection Threshold (combined):</label>
+            <div class="slider-container">
+                <input type="range" id="threshold" min="0.01" max="0.5" value="0.1" step="0.01">
+                <span class="value-display" id="valThreshold">0.10</span>
+            </div>
+        </div>
+
+        <div class="param-group">
+            <label>3. Calibration Gap (ms):</label>
+            <div class="slider-container">
+                <input type="range" id="calibGap" min="5" max="200" value="50" step="1">
+                <span class="value-display" id="valCalibGap">50ms</span>
+            </div>
+        </div>
+
+        <div class="param-group">
+            <label>4. Playback Volume:</label>
+            <div class="slider-container">
+                <input type="range" id="volume" min="1" max="100" value="50">
+                <span class="value-display" id="valVolume">50%</span>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button id="btnGenerate">1. Generate Signal</button>
+            <button id="btnPlay" disabled>2. Play</button>
+            <button id="btnLoopback" disabled>2.5 Loopback (Direct)</button>
+            <button id="btnRecord">3. Start Recording</button>
+            <button id="btnAnalyze" disabled>4. Analyze</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="status" id="status">Ready</div>
+        <div class="log" id="log"></div>
+    </div>
+
+    <script type="module" src="./test_sync.ts"></script>
+</body>
+</html>

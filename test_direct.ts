@@ -5,7 +5,17 @@ let currentAudioBuffer: Float32Array | null = null;
 let currentWavBlob: Blob | null = null;
 let currentWavUrl: string | null = null;
 
-const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+const sampleRate = 48000;
+let audioContext: AudioContext | null = null;
+
+function getAudioContext() {
+    if (!audioContext) {
+        audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
+            sampleRate: sampleRate
+        });
+    }
+    return audioContext;
+}
 
 // DOM Elements
 const encodeInput = document.getElementById('encode-input') as HTMLTextAreaElement;
@@ -42,8 +52,9 @@ function cleanupMemory() {
 // --- Transmitter Logic ---
 
 btnSpeaker.addEventListener('click', async () => {
-    if (audioContext.state === 'suspended') {
-        await audioContext.resume();
+    const ctx = getAudioContext();
+    if (ctx.state === 'suspended') {
+        await ctx.resume();
     }
     btnSpeaker.innerText = 'Speaker Ready ✓';
     btnSpeaker.classList.replace('secondary', 'ghost');
@@ -62,15 +73,14 @@ btnEncode.addEventListener('click', async () => {
     encodeStatus.classList.add('loading');
     btnEncode.disabled = true;
 
-    // Small delay to let UI update
     setTimeout(() => {
         try {
             const gear = gearSelect.value;
-            const tx = new SonicTransmitter({ gear: gear as any });
-            const result = tx.encodeString(text, audioContext.sampleRate);
+            const tx = new SonicTransmitter({ gear: gear as any }, sampleRate);
+            const result = tx.encodeString(text); // Uses internal sampleRate
 
             currentAudioBuffer = result.samples;
-            currentWavBlob = encodeWAV(result.samples, audioContext.sampleRate);
+            currentWavBlob = encodeWAV(result.samples, sampleRate);
             currentWavUrl = URL.createObjectURL(currentWavBlob);
 
             encodeStatus.innerText = `Encoded ${result.samples.length} samples (${result.duration.toFixed(2)}s)`;
@@ -85,15 +95,17 @@ btnEncode.addEventListener('click', async () => {
     }, 50);
 });
 
-btnPlay.addEventListener('click', () => {
+btnPlay.addEventListener('click', async () => {
     if (!currentAudioBuffer) return;
+    const ctx = getAudioContext();
+    if (ctx.state === 'suspended') await ctx.resume();
 
-    const buffer = audioContext.createBuffer(1, currentAudioBuffer.length, audioContext.sampleRate);
+    const buffer = ctx.createBuffer(1, currentAudioBuffer.length, sampleRate);
     buffer.getChannelData(0).set(currentAudioBuffer);
 
-    const source = audioContext.createBufferSource();
+    const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(audioContext.destination);
+    source.connect(ctx.destination);
     source.start();
 
     btnPlay.innerText = 'Playing...';
@@ -119,7 +131,6 @@ btnMic.addEventListener('click', async () => {
                 echoCancellation: false,
                 noiseSuppression: false,
                 autoGainControl: false,
-                channelCount: 1
             }
         });
         stream.getTracks().forEach(track => track.stop());
@@ -129,7 +140,7 @@ btnMic.addEventListener('click', async () => {
         btnMic.disabled = true;
         btnListen.disabled = false;
     } catch (e: any) {
-        alert(`Failed to access microphone: ${e.name} - ${e.message}`);
+        alert(`Failed to access microphone: ${e.message}`);
     }
 });
 
@@ -141,8 +152,11 @@ fileInput.addEventListener('change', async (e: Event) => {
     decodeStatus.classList.add('loading');
 
     try {
+        const ctx = getAudioContext();
         const arrayBuffer = await file.arrayBuffer();
-        const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+        const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+        
+        // If file sample rate doesn't match, the browser will resample it for us during decodeAudioData
         uploadedSamples = audioBuffer.getChannelData(0);
 
         decodeStatus.innerText = `Loaded: ${file.name}. Decoding...`;
@@ -156,24 +170,14 @@ fileInput.addEventListener('change', async (e: Event) => {
 function performDecode(samples: Float32Array) {
     if (!samples || samples.length === 0) return;
 
-    // Small delay for UI
     setTimeout(() => {
         try {
             const gear = gearSelect.value;
-            const rx = new SonicReceiver({ gear: gear as any }, audioContext.sampleRate);
+            const rx = new SonicReceiver({ gear: gear as any }, sampleRate);
 
-            // Auto-detect expected blocks from length
-            const { ofdm, fec } = rx.config;
-            const symbolSamples = Math.floor((ofdm.symbolDuration + ofdm.guardInterval) * audioContext.sampleRate);
-
-            // Be more conservative: data usually starts after ~1.0s (silence + preamble)
-            const estimatedDataSamples = Math.max(0, samples.length - (audioContext.sampleRate * 1.5));
-            const estimatedSymbols = Math.floor(estimatedDataSamples / symbolSamples);
-            const expectedBlocks = Math.max(1, Math.ceil((estimatedSymbols * ofdm.bitsPerSymbol) / (fec.rsN * 8)));
-
-            console.log(`[UI] Estimated symbols: ${estimatedSymbols}, Expected blocks: ${expectedBlocks}`);
-
-            const result = rx.decode(samples, expectedBlocks);
+            // In our new robust engine, decode() automatically handles header parsing
+            // We can pass expectedBlocks=1 as a fallback if header fails
+            const result = rx.decode(samples, 1);
 
             console.log("[UI] Decode complete. Result:", result);
 
@@ -181,7 +185,9 @@ function performDecode(samples: Float32Array) {
                 const text = new TextDecoder().decode(result.data);
                 decodeOutput.value = text;
                 decodeStatus.innerText = 'Decode Success!';
+                decodeStatus.style.color = '#4ade80';
             } else {
+                decodeStatus.style.color = '#f87171';
                 decodeStatus.innerText = `Decode Failed (Completeness: ${(result.integrity.completeness * 100).toFixed(1)}%)`;
                 if (result.data && result.data.length > 0) {
                     try {
@@ -189,10 +195,10 @@ function performDecode(samples: Float32Array) {
                         decodeOutput.value = `[PARTIAL] ${partialText}`;
                     } catch (e) { }
                 }
-                console.warn("[UI] Full Integrity Report:", result.integrity);
             }
         } catch (e: any) {
             decodeStatus.innerText = `Error: ${e.message}`;
+            decodeStatus.style.color = '#f87171';
             console.error(e);
         } finally {
             decodeStatus.classList.remove('loading');
@@ -202,13 +208,13 @@ function performDecode(samples: Float32Array) {
 
 btnListen.addEventListener('click', async () => {
     if (!isListening) {
-        // Start Listening
         isListening = true;
         btnListen.innerText = 'Listening... (Click to Stop)';
         btnListen.classList.add('loading');
         recordedSamples = [];
         decodeOutput.value = '';
         decodeStatus.innerText = 'Recording from microphone...';
+        decodeStatus.style.color = '#94a3b8';
 
         if (!recorder) {
             recorder = new SonicRecorder((samples) => {
@@ -223,7 +229,6 @@ btnListen.addEventListener('click', async () => {
             stopListening();
         }
     } else {
-        // Stop and Decode
         stopListening();
     }
 });
@@ -238,7 +243,6 @@ function stopListening() {
     }
 
     if (recordedSamples.length > 0) {
-        // Flatten segments
         const totalLength = recordedSamples.reduce((acc, s) => acc + s.length, 0);
         const flatBuffer = new Float32Array(totalLength);
         let offset = 0;

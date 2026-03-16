@@ -15,8 +15,8 @@ import { HEADER_SYMBOLS } from '../core/constants';
 export class Encoder {
   private config: ResolvedConfig;
   private rsEncoder: ReedSolomonEncoder;
-
   private sampleRate: number;
+
   constructor(userConfig?: SonicCodecConfig, sampleRate: number = 48000) {
     this.sampleRate = sampleRate;
     this.config = resolveConfig(userConfig, sampleRate);
@@ -26,15 +26,15 @@ export class Encoder {
   /**
    * Compiles a string into audio samples (UTF-8).
    */
-  public encodeString(text: string, sampleRate: number): EncodeResult {
+  public encodeString(text: string): EncodeResult {
     const data = new TextEncoder().encode(text);
-    return this.encode(data, sampleRate);
+    return this.encode(data);
   }
 
   /**
    * Compiles bits into audio samples.
    */
-  public encode(data: Uint8Array, sampleRate: number): EncodeResult {
+  public encode(data: Uint8Array): EncodeResult {
     const { ofdm, fec } = this.config;
     
     // 1. Packetization, CRC per block, and FEC
@@ -77,20 +77,20 @@ export class Encoder {
     const interleavedBits = Interleaver.interleaveBits(scrambledBits, numSymbols, ofdm.bitsPerSymbol);
 
     // 3. Header Generation
-    const headerSamples = this.generateHeader(data.length, numBlocks, sampleRate);
+    const headerSamples = this.generateHeader(data.length, numBlocks);
 
     // 4. Signal Generation
     const ofdmGen = new OFDMGenerator(this.config);
     
-    const preamble = generatePreamble(this.config, sampleRate);
-    const postamble = generatePostamble(this.config, sampleRate);
+    const preamble = generatePreamble(this.config, this.sampleRate);
+    const postamble = generatePostamble(this.config, this.sampleRate);
 
     const dataSamplesList: Float32Array[] = [];
     for (let s = 0; s < numSymbols; s++) {
       const startBit = s * ofdm.bitsPerSymbol;
       const bits = interleavedBits.slice(startBit, startBit + ofdm.bitsPerSymbol);
-      const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(this.config, bits, s, sampleRate);
-      dataSamplesList.push(ofdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate));
+      const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(this.config, bits, s);
+      dataSamplesList.push(ofdmGen.generateFromFreqs(freqs, magnitudes, phases, this.sampleRate));
     }
 
     // 5. Concatenation
@@ -108,13 +108,13 @@ export class Encoder {
 
     return {
       samples: allSamples,
-      duration: allSamples.length / sampleRate,
-      effectiveRate: (data.length * 8) / (allSamples.length / sampleRate),
+      duration: allSamples.length / this.sampleRate,
+      effectiveRate: (data.length * 8) / (allSamples.length / this.sampleRate),
       totalSymbols: numSymbols,
     };
   }
 
-  private modulateSymbolFromBits(config: ResolvedConfig, bits: Uint8Array, symbolIdx: number, sampleRate: number): { freqs: number[]; magnitudes: number[]; phases: number[] } {
+  private modulateSymbolFromBits(config: ResolvedConfig, bits: Uint8Array, symbolIdx: number): { freqs: number[]; magnitudes: number[]; phases: number[] } {
     const { ofdm } = config;
     const freqs: number[] = [];
     const magnitudes: number[] = [];
@@ -145,7 +145,7 @@ export class Encoder {
     return { freqs, magnitudes, phases };
   }
 
-  private generateHeader(dataLen: number, numBlocks: number, sampleRate: number): Float32Array {
+  private generateHeader(dataLen: number, numBlocks: number): Float32Array {
     const { ofdm } = this.config;
     const ofdmGen = new OFDMGenerator(this.config);
 
@@ -160,10 +160,10 @@ export class Encoder {
 
     const headerBits = this.toBitArray(headerData);
     
-    const headerConfig = resolveHeaderConfig(sampleRate);
+    const headerConfig = resolveHeaderConfig(this.sampleRate);
     const headerOfdmGen = new OFDMGenerator(headerConfig);
-    const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(headerConfig, headerBits, 0, sampleRate);
-    const symbol = headerOfdmGen.generateFromFreqs(freqs, magnitudes, phases, sampleRate);
+    const { freqs, magnitudes, phases } = this.modulateSymbolFromBits(headerConfig, headerBits, 0);
+    const symbol = headerOfdmGen.generateFromFreqs(freqs, magnitudes, phases, this.sampleRate);
 
     // Repeat the header symbol for robustness as per design
     const result = new Float32Array(symbol.length * HEADER_SYMBOLS);

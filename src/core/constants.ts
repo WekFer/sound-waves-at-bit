@@ -5,16 +5,22 @@ export const PILOT_INTERVAL = 10; // Every 10 subcarriers, 1 is a pilot
 export const TAPER_DURATION = 0.002; // 2ms for raised cosine windowing
 
 export const PREAMBLE_SILENCE = 0.3; // 300ms
-export const PREAMBLE_CHIRP_DURATION = 0.2; // 200ms
-export const PREAMBLE_CHIRP_GAP = 0.05; // 50ms
+export const PREAMBLE_CHIRP_DURATION = 0.15; // 150ms
+export const PREAMBLE_CHIRP_GAP = 0.03;      // 30ms
+export const PREAMBLE_CHIRP_REPEATS = 3;      // 3 repeats of dual chirp
+
+// Calibration tone parameters
+export const CALIBRATION_FREQ = 2500;           // Hz
+export const CALIBRATION_DURATION = 0.02;       // 20ms
+export const CALIBRATION_GAP_BEFORE = 0.05;     // Gap before calibration tone
 
 export const HEADER_SYMBOLS = 2; // Number of header symbols
 
 export const HEADER_CONFIG = {
   symbolDuration: 0.1,       // 长符号，抗多径
   guardInterval: 0.02,
-  freqLow: 1500,
-  freqHigh: 3500,            // 窄带，手机扬声器友好
+  freqLow: 600,
+  freqHigh: 3000,            // 进一步拓宽带宽，优化同步精度
   modulation: 'FSK2' as const, // 最简单的二进制 FSK
   // 每 bit 用 2 个子载波（一高一低），极其鲁棒
 };

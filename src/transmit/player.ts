@@ -8,7 +8,9 @@ export class AudioPlayer {
 
   private initContext() {
     if (!this.context) {
-      this.context = new (window.AudioContext || (window as any).webkitAudioContext)();
+      this.context = new (window.AudioContext || (window as any).webkitAudioContext)({
+        sampleRate: 48000
+      });
     }
     if (this.context.state === 'suspended') {
       this.context.resume();

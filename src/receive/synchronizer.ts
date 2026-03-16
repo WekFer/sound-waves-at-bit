@@ -1,7 +1,13 @@
 import { ResolvedConfig } from '../core/types';
 import { generateChirp, crossCorrelate, findPeak } from '../dsp/chirp';
-import { PREAMBLE_CHIRP_DURATION, PREAMBLE_CHIRP_GAP } from '../core/constants';
-import { resolveHeaderConfig } from '../core/config.ts';
+import { 
+  PREAMBLE_CHIRP_DURATION, 
+  PREAMBLE_CHIRP_GAP,
+  CALIBRATION_FREQ,
+  CALIBRATION_GAP_BEFORE,
+  CALIBRATION_DURATION
+} from '../core/constants';
+import { resolveHeaderConfig } from '../core/config';
 
 /**
  * Preamble Synchronizer.
@@ -13,55 +19,92 @@ export class Synchronizer {
 
   private config: ResolvedConfig;
   private sampleRate: number;
-  constructor(config: ResolvedConfig, sampleRate: number) {
+  private chirpDuration: number;
+
+  constructor(config: ResolvedConfig, sampleRate: number, overrideChirpDuration?: number) {
     this.config = config;
     this.sampleRate = sampleRate;
+    this.chirpDuration = overrideChirpDuration !== undefined ? overrideChirpDuration : PREAMBLE_CHIRP_DURATION;
+
     const hConfig = resolveHeaderConfig(sampleRate);
     const { ofdm: hOfdm } = hConfig;
-    this.chirpUpTemplate = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, false);
-    this.chirpDownTemplate = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, PREAMBLE_CHIRP_DURATION, sampleRate, true);
+    this.chirpUpTemplate = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, this.chirpDuration, sampleRate, false);
+    this.chirpDownTemplate = generateChirp(hOfdm.freqLow, hOfdm.freqHigh, this.chirpDuration, sampleRate, true);
   }
 
   /**
    * Searches for the preamble in a buffer of samples.
    * Returns the index of the start of the first OFDM symbol (Reference Symbol).
    */
-  public findPreamble(samples: Float32Array): number | null {
-    // 1. Detect first ChirpUp (Search first 10 seconds for robustness in files)
+  public findPreamble(
+    samples: Float32Array, 
+    overrideCalibGap?: number,
+    overrideThreshold?: number
+  ): { startPos: number; calibPos: number; peaks: number[] } | null {
+    // 1. Calculate correlations for the whole segment (or first 10s)
     const searchLimit = Math.min(samples.length, this.sampleRate * 10);
-    const corr1 = crossCorrelate(samples.slice(0, searchLimit), this.chirpUpTemplate);
-    const peak1 = findPeak(corr1);
-
-    // Threshold detection is done later for all peaks
-
-    // 2. Detect second ChirpUp (expected at peak1.index + chirpDuration + gapDuration)
-    const expectedOffset = Math.floor((PREAMBLE_CHIRP_DURATION + PREAMBLE_CHIRP_GAP) * this.sampleRate);
-    const searchRange = Math.floor(0.1 * this.sampleRate); // Increased search window to 100ms
+    const searchBuffer = samples.slice(0, searchLimit);
     
-    const start2 = Math.max(0, peak1.index + expectedOffset - searchRange);
-    const end2 = Math.min(samples.length, peak1.index + expectedOffset + searchRange + this.chirpUpTemplate.length);
-    const corr2 = crossCorrelate(samples.slice(start2, end2), this.chirpUpTemplate);
-    const peak2 = findPeak(corr2);
-
-    // 3. Detect ChirpDown (expected at peak2.index + chirpDuration + gapDuration)
-    const start3 = Math.max(0, start2 + peak2.index + expectedOffset - searchRange);
-    const end3 = Math.min(samples.length, start2 + peak2.index + expectedOffset + searchRange + this.chirpDownTemplate.length);
-    const corr3 = crossCorrelate(samples.slice(start3, end3), this.chirpDownTemplate);
-    const peak3 = findPeak(corr3);
-
-    // Threshold detection
-    if (peak1.value < 0.5 || peak2.value < 0.5 || peak3.value < 0.5) {
-      console.warn(`[Sync] Peaks too low: P1=${peak1.value.toFixed(2)}, P2=${peak2.value.toFixed(2)}, P3=${peak3.value.toFixed(2)}. P1_idx=${peak1.index}`);
-      return null;
+    const corrUp = crossCorrelate(searchBuffer, this.chirpUpTemplate);
+    const corrDown = crossCorrelate(searchBuffer, this.chirpDownTemplate);
+    
+    // 2. Combined detection quantity
+    const combined = new Float32Array(corrUp.length);
+    for (let i = 0; i < combined.length; i++) {
+      // Use abs to handle potential phase inversions, though chirps are usually fine
+      combined[i] = Math.abs(corrUp[i]) * Math.abs(corrDown[i]);
     }
 
-    console.log(`[Sync] Synchronized! Peaks: ${peak1.value.toFixed(2)}, ${peak2.value.toFixed(2)}, ${peak3.value.toFixed(2)} at ${peak3.index}`);
-
-    // 4. Calculate timing
-    // The reference symbol starts immediately after ChirpDown (peak3)
-    const finalChirpEnd = start3 + peak3.index + this.chirpDownTemplate.length;
+    // 3. Search for repeating peaks
+    const peaks: { index: number; value: number }[] = [];
+    const minGap = Math.floor((this.chirpDuration + PREAMBLE_CHIRP_GAP * 0.5) * this.sampleRate);
+    const maxGap = Math.floor((this.chirpDuration + PREAMBLE_CHIRP_GAP * 1.5) * this.sampleRate);
     
-    return finalChirpEnd;
+    // Find all potential peaks in combined metric
+    const threshold = overrideThreshold !== undefined ? overrideThreshold : 0.1;
+    for (let i = 1; i < combined.length - 1; i++) {
+      if (combined[i] > threshold && combined[i] > combined[i - 1] && combined[i] > combined[i + 1]) {
+        // If it's a new peak and far enough from last peak
+        if (peaks.length === 0 || i - peaks[peaks.length - 1].index > minGap) {
+          peaks.push({ index: i, value: combined[i] });
+        } else if (combined[i] > peaks[peaks.length - 1].value) {
+          // Replace with higher peak in same neighborhood
+          peaks[peaks.length - 1] = { index: i, value: combined[i] };
+        }
+      }
+    }
+    console.log(`[Sync] Found ${peaks.length} potential peaks above threshold.`);
+
+    // Look for sequence of 3 peaks with correct spacing
+    let syncIndex = -1;
+    let preamblePeaks: number[] = [];
+    for (let i = 0; i <= peaks.length - 3; i++) {
+        const d1 = peaks[i+1].index - peaks[i].index;
+        const d2 = peaks[i+2].index - peaks[i+1].index;
+        const expected = (this.chirpDuration + PREAMBLE_CHIRP_GAP) * this.sampleRate;
+        
+        if (Math.abs(d1 - expected) < 0.05 * expected && Math.abs(d2 - expected) < 0.05 * expected) {
+            syncIndex = peaks[i+2].index;
+            preamblePeaks = [peaks[i].value, peaks[i+1].value, peaks[i+2].value];
+            break;
+        }
+    }
+
+    if (syncIndex === -1) {
+        console.warn(`[Sync] Failed to find 3 consecutive peaks. Found ${peaks.length} peaks total.`);
+        return null;
+    }
+
+    const preambleEndPos = syncIndex + this.chirpUpTemplate.length;
+    
+    // We no longer use a calibration tone. The reference symbol starts after the last chirp's gap.
+    // In generatePreamble: 3x [Chirp + Gap] -> [RefSymbol]
+    // preambleEndPos is the end of the 3rd chirp.
+    const refStartPos = preambleEndPos + Math.floor(PREAMBLE_CHIRP_GAP * this.sampleRate);
+    
+    console.log(`[Sync] Success! Peaks: ${preamblePeaks.map(p=>p.toFixed(3)).join(',')}.`);
+
+    return { startPos: refStartPos, calibPos: -1, peaks: preamblePeaks };
   }
 
   /**
@@ -72,4 +115,60 @@ export class Synchronizer {
     const expectedSamples = (PREAMBLE_CHIRP_DURATION + PREAMBLE_CHIRP_GAP) * this.sampleRate;
     return actualSamples / expectedSamples;
   }
+}
+
+/**
+ * Goertzel algorithm to detect energy at a specific frequency.
+ */
+export function goertzelEnergy(samples: Float32Array, targetFreq: number, sampleRate: number): number {
+  const k = (samples.length * targetFreq) / sampleRate;
+  const omega = (2 * Math.PI * k) / samples.length;
+  const sine = Math.sin(omega);
+  const cosine = Math.cos(omega);
+  const coeff = 2 * cosine;
+
+  let q0 = 0, q1 = 0, q2 = 0;
+  for (let i = 0; i < samples.length; i++) {
+    q0 = coeff * q1 - q2 + samples[i];
+    q2 = q1;
+    q1 = q0;
+  }
+
+  const magnitude = q1 * q1 + q2 * q2 - coeff * q1 * q2;
+  return magnitude;
+}
+
+/**
+ * Detects the calibration tone in a buffer.
+ */
+export function detectCalibrationTone(
+  samples: Float32Array,
+  searchStart: number,
+  sampleRate: number,
+  targetFreq: number,
+  threshold: number = 0.1
+): number | null {
+  const windowSize = Math.floor(0.02 * sampleRate); // 20ms window
+  const step = Math.floor(0.002 * sampleRate);      // 2ms step
+  
+  let maxEnergy = 0;
+  let maxPos = -1;
+  
+  // Search for 100ms window
+  const searchEnd = Math.min(samples.length, searchStart + Math.floor(0.15 * sampleRate));
+
+  for (let pos = searchStart; pos + windowSize < searchEnd; pos += step) {
+    const window = samples.subarray(pos, pos + windowSize);
+    const energy = goertzelEnergy(window, targetFreq, sampleRate);
+    if (energy > maxEnergy) {
+      maxEnergy = energy;
+      maxPos = pos;
+    }
+  }
+  
+  if (maxEnergy < threshold) {
+    console.warn(`[Calib] Calibration tone not found. Max energy: ${maxEnergy.toFixed(4)}`);
+    return null;
+  }
+  return maxPos;
 }

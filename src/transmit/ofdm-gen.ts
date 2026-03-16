@@ -51,13 +51,11 @@ export class OFDMGenerator {
 
     const timeDomain = this.fft.inverse(real, imag);
     
-    // Normalization to prevent clipping
-    // After 1/N scaling in IFFT, each carrier with magnitude 1.0 has amplitude 2/N.
-    // Total peak is roughly sqrt(N_active) * (2/N). 
-    // We want peak ≈ 0.8, so scale by 0.8 / [sqrt(N_active) * (2/N)] = 0.4 * N / sqrt(N_active)
-    const activeSubcarriers = freqs.length;
-    if (activeSubcarriers > 0) {
-      const scale = (0.4 * ofdm.fftSize) / Math.sqrt(activeSubcarriers);
+    // Normalization to target peak amplitude
+    const maxVal = timeDomain.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
+    if (maxVal > 0) {
+      const targetPeak = 0.8;
+      const scale = targetPeak / maxVal;
       for (let i = 0; i < timeDomain.length; i++) {
         timeDomain[i] *= scale;
       }
@@ -78,13 +76,10 @@ export class OFDMGenerator {
 
     const timeDomain = this.fft.inverse(real, imag);
     
-    let activeSubcarriers = 0;
-    for (let bin = 0; bin < ofdm.fftSize / 2; bin++) {
-        if (real[bin] !== 0 || imag[bin] !== 0) activeSubcarriers++;
-    }
-
-    if (activeSubcarriers > 0) {
-        const scale = (0.4 * ofdm.fftSize) / Math.sqrt(activeSubcarriers);
+    const maxVal = timeDomain.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
+    if (maxVal > 0) {
+        const targetPeak = 0.8;
+        const scale = targetPeak / maxVal;
         for (let i = 0; i < timeDomain.length; i++) {
           timeDomain[i] *= scale;
         }
