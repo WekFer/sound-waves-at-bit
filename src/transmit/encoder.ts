@@ -1,6 +1,7 @@
 import { ResolvedConfig, SonicCodecConfig, EncodeResult } from '../core/types';
 import { resolveConfig, resolveHeaderConfig } from '../core/config';
 import { crc32, appendCrc32 } from '../fec/crc32';
+import { crc16 } from '../fec/crc16';
 import { Scrambler } from '../fec/scrambler';
 import { Interleaver } from '../fec/interleaver';
 import { ReedSolomonEncoder } from '../fec/reed-solomon';
@@ -44,34 +45,31 @@ export class Encoder {
     for (let i = 0; i < numBlocks; i++) {
         const start = i * fec.dataBytes;
         const end = Math.min(start + fec.dataBytes, data.length);
-        const blockPayload = data.slice(start, end);
-        
-        // Create block of size fec.rsK
-        const rsKBlock = new Uint8Array(fec.rsK);
-        rsKBlock.set(blockPayload, 0);
-        
-        // Append CRC to the end of the payload if it's a full block,
-        // or to a fixed position? Let's use appendCrc32 logic on the payload segment
-        // and pad the rest of rsK with zeros.
+        const actualData = data.slice(start, end);
+
+        // KEY FIX: pad to fec.dataBytes FIRST so CRC is always appended at a
+        // fixed offset (fec.dataBytes … fec.rsK-1) regardless of block fill.
+        const blockPayload = new Uint8Array(fec.dataBytes);
+        blockPayload.set(actualData, 0); // trailing bytes remain 0
+
+        // appendCrc32(blockPayload).length === fec.rsK exactly
         const withCrc = appendCrc32(blockPayload);
-        // We must ensure withCrc fits in rsK. 
-        // fec.dataBytes is already rsK - 4.
-        
-        const paddedRsK = new Uint8Array(fec.rsK);
-        paddedRsK.set(withCrc, 0); // CRC will be at withCrc.length - 4
 
         const rsBlock = new Int32Array(fec.rsN);
-        rsBlock.set(Array.from(paddedRsK), 0);
+        rsBlock.set(Array.from(withCrc), 0);
         this.rsEncoder.encode(rsBlock, fec.eccBytes);
-        
+
         encodedData.set(new Uint8Array(Array.from(rsBlock)), i * fec.rsN);
     }
 
     // 2. Interleaving & Scrambling
     const scrambled = new Scrambler().process(encodedData);
     
-    // Convert WHOLE scrambled buffer to bits for Interleaver
-    const scrambledBits = this.toBitArray(scrambled);
+    // Deep Block Interleaving (Byte-level)
+    const interleavedBytes = Interleaver.interleaveBytes(scrambled, numBlocks, fec.rsN);
+
+    // Convert WHOLE interleaved buffer to bits for bit-level Interleaver
+    const scrambledBits = this.toBitArray(interleavedBytes);
     const numBits = scrambledBits.length;
     const numSymbols = Math.ceil(numBits / ofdm.bitsPerSymbol);
     const interleavedBits = Interleaver.interleaveBits(scrambledBits, numSymbols, ofdm.bitsPerSymbol);
@@ -157,6 +155,10 @@ export class Encoder {
     headerData[3] = dataLen & 0xFF;
     headerData[4] = (numBlocks >>> 8) & 0xFF;
     headerData[5] = numBlocks & 0xFF;
+
+    const crc = crc16(headerData.slice(0, 6));
+    headerData[6] = (crc >>> 8) & 0xFF;
+    headerData[7] = crc & 0xFF;
 
     const headerBits = this.toBitArray(headerData);
     

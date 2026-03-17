@@ -3,6 +3,7 @@
  */
 export { applyRaisedCosineTaper } from './window';
 import { applyRaisedCosineTaper } from './window';
+import { FFTWrapper } from './fft';
 
 /**
  * Generates a linear chirp signal.
@@ -113,6 +114,68 @@ export function crossCorrelate(signal: Float32Array, template: Float32Array): Fl
   }
 
   return result;
+}
+
+/**
+ * FFT-based cross-correlation.
+ * O(L log L) vs O(N*M) - much faster for large templates.
+ */
+export function crossCorrelateFFT(signal: Float32Array, template: Float32Array): Float32Array {
+    const n = signal.length;
+    const m = template.length;
+    const totalLen = n + m - 1;
+    let fftSize = 1;
+    while (fftSize < totalLen) fftSize <<= 1;
+
+    const fft = new FFTWrapper(fftSize);
+    
+    // 1. FFT of signal
+    const sFFT = fft.forward(signal);
+    
+    // 2. FFT of reversed template
+    const tRev = new Float32Array(m);
+    for (let i = 0; i < m; i++) tRev[i] = template[m - 1 - i];
+    const tFFT = fft.forward(tRev);
+    
+    // 3. Convolution: FFT(s) * FFT(t_rev)
+    const rReal = new Float32Array(fftSize);
+    const rImag = new Float32Array(fftSize);
+    for (let i = 0; i < fftSize; i++) {
+        rReal[i] = sFFT.real[i] * tFFT.real[i] - sFFT.imag[i] * tFFT.imag[i];
+        rImag[i] = sFFT.real[i] * tFFT.imag[i] + sFFT.imag[i] * tFFT.real[i];
+    }
+    
+    const conv = fft.inverse(rReal, rImag);
+    
+    // 4. Dot product at lag i is conv[i + m - 1]
+    const resultLen = Math.max(0, n - m + 1);
+    const result = new Float32Array(resultLen);
+    for (let i = 0; i < resultLen; i++) {
+        result[i] = conv[i + m - 1];
+    }
+
+    // NCC Normalization
+    let templateEnergy = 0;
+    for (let j = 0; j < m; j++) templateEnergy += template[j] * template[j];
+    const templateNorm = Math.sqrt(templateEnergy);
+
+    let windowEnergy = 0;
+    for (let j = 0; j < m; j++) {
+        if (j < n) windowEnergy += signal[j] * signal[j];
+    }
+
+    for (let i = 0; i < resultLen; i++) {
+        const dotProduct = result[i];
+        const denom = Math.sqrt(Math.max(0, windowEnergy)) * templateNorm;
+        result[i] = denom > 1e-6 ? dotProduct / denom : 0;
+        
+        if (i < resultLen - 1) {
+            windowEnergy = windowEnergy - (signal[i] * signal[i]) + (signal[i + m] * signal[i + m]);
+            if (windowEnergy < 0) windowEnergy = 0;
+        }
+    }
+
+    return result;
 }
 
 /**

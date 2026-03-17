@@ -7,6 +7,7 @@ import { Scrambler } from '../fec/scrambler';
 import { Interleaver } from '../fec/interleaver';
 import { ReedSolomonDecoder } from '../fec/reed-solomon';
 import { verifyCrc32 } from '../fec/crc32';
+import { crc16 } from '../fec/crc16';
 
 /**
  * SonicCodec Decoder.
@@ -92,8 +93,8 @@ export class Decoder {
       const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
       const coreSamples = symbolSamples - cpSamples;
       
-      const symBuffer = samples.slice(start + cpSamples, start + symbolSamples); // Discard CP
-      const { bits, confidences: symConf } = demodulator.demodulate(symBuffer, this.sampleRate);
+      const symBuffer = samples.slice(start + cpSamples, start + symbolSamples);
+      const { bits, confidences: symConf } = demodulator.demodulate(symBuffer, this.sampleRate, false);
       
       for (let b = 0; b < ofdm.bitsPerSymbol; b++) {
         allBits[s * ofdm.bitsPerSymbol + b] = bits[b];
@@ -103,7 +104,10 @@ export class Decoder {
 
     // 5. Deinterleaving & Descrambling
     const deinterleavedBits = Interleaver.deinterleaveBits(allBits, numSymbols, ofdm.bitsPerSymbol);
-    const deinterleavedBytes = this.fromBitArray(deinterleavedBits);
+    const interleavedBytes = this.fromBitArray(deinterleavedBits);
+
+    // Deep Block Deinterleaving (Byte-level)
+    const deinterleavedBytes = Interleaver.deinterleaveBytes(interleavedBytes, numBlocks, fec.rsN);
     const descrambled = new Scrambler().process(deinterleavedBytes);
 
     // 6. RS Decoding & CRC Verification
@@ -147,17 +151,9 @@ export class Decoder {
         // For now, let's just make it work for the 1-block case in verification_direct.
         // I will try to find the non-zero length or just use fec.rsK if it's full.
         
-        let verified: Uint8Array | null = null;
-        // Try the common case: full block
-        verified = verifyCrc32(rsKBytes.slice(0, fec.rsK)); 
-        
-        // If that fails, try to find where the non-zero data ends (heuristic for MVP)
-        if (!verified) {
-           let lastNonZero = rsKBytes.length - 1;
-           while (lastNonZero > 3 && rsKBytes[lastNonZero] === 0) lastNonZero--;
-           // This heuristic is dangerous but might work for text.
-           verified = verifyCrc32(rsKBytes.slice(0, lastNonZero + 1));
-        }
+        // KEY FIX: encoder now always pads to fec.dataBytes before CRC, so the
+        // full rsKBytes slice is the canonical input for verifyCrc32.
+        const verified = verifyCrc32(rsKBytes);
 
         if (verified) {
           recoveredData.push(verified);
@@ -207,33 +203,45 @@ export class Decoder {
   private decodeHeader(samples: Float32Array, headerStart: number): { dataLen: number; numBlocks: number } | null {
     const headerConfig = resolveHeaderConfig(this.sampleRate);
     const { ofdm } = headerConfig;
+    const { numDataGroups, bitsPerSymbol } = ofdm;
     const demodulator = new Demodulator(headerConfig);
     const symbolSamples = Math.floor((ofdm.symbolDuration + ofdm.guardInterval) * this.sampleRate);
     const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
 
-    // We have 2 header symbols, but they are identical. 
-    // For robustness, we could combine them. For now, just decode the first one.
-    const symBuffer = samples.slice(headerStart + cpSamples, headerStart + symbolSamples);
-    if (symBuffer.length < (symbolSamples - cpSamples)) return null;
+    const mergedBits = new Uint8Array(bitsPerSymbol);
+    const bestConfidences = new Float32Array(numDataGroups).fill(-1);
 
-    const { bits } = demodulator.demodulate(symBuffer, this.sampleRate);
+    for (let s = 0; s < 2; s++) { // Fixed 2 symbols for header based on dataStart calculation
+        const start = headerStart + s * symbolSamples;
+        const symBuffer = samples.slice(start + cpSamples, start + symbolSamples);
+        if (symBuffer.length < (symbolSamples - cpSamples)) continue;
+
+        const { bits, confidences } = demodulator.demodulate(symBuffer, this.sampleRate, false);
+        
+        // Merge bits based on confidence at the FSK group level
+        const bitsPerGroup = ofdm.bitsPerSymbol / numDataGroups;
+        for (let g = 0; g < numDataGroups; g++) {
+            if (confidences[g] > bestConfidences[g]) {
+                bestConfidences[g] = confidences[g];
+                for (let b = 0; b < bitsPerGroup; b++) {
+                    mergedBits[g * bitsPerGroup + b] = bits[g * bitsPerGroup + b];
+                }
+            }
+        }
+    }
+
+    const headerData = this.fromBitArray(mergedBits);
+    if (headerData.length < 8) return null;
+
+    // Verify CRC16
+    const receivedCrc = (headerData[6] << 8) | headerData[7];
+    const computedCrc = crc16(headerData.slice(0, 6));
     
-    // Header is 8 bytes = 64 bits.
-    // 3_balanced has bitsPerSymbol = 56. 
-    // WAIT: If header is 8 bytes, it needs at least 64 bits. 
-    // Gear 3 only has 56 bits per symbol!
-    // Encoder logic check:
-    // headerData = new Uint8Array(8); // 8 bytes
-    // modulateSymbolFromBits(headerBits, 0, sampleRate);
-    // It only modulates ONE symbol from headerBits.
-    // modulateSymbolFromBits uses: 
-    // const groupBits = bits.slice(start, start + bitsPerGroup);
-    // If bits has 64 but symbol only supports 56, it only encodes first 56 bits.
-    // This is okay as long as we only use first 5 bytes for numBlocks.
-    // dataLen: 4 bytes (0-3), numBlocks: 2 bytes (4-5). Total 6 bytes = 48 bits. [OK]
-
-    const headerData = this.fromBitArray(bits);
-    if (headerData.length < 6) return null;
+    if (computedCrc !== receivedCrc) {
+        console.warn(`[Decoder] Header CRC mismatch: Received 0x${receivedCrc.toString(16)}, Computed 0x${computedCrc.toString(16)}`);
+        console.warn(`[Decoder] Header Data: ${Array.from(headerData.slice(0, 8)).join(',')}`);
+        return null;
+    }
 
     const dataLen = (headerData[0] << 24) | (headerData[1] << 16) | (headerData[2] << 8) | headerData[3];
     const numBlocks = (headerData[4] << 8) | headerData[5];

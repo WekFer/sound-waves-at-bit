@@ -1,5 +1,6 @@
 import { ResolvedConfig } from '../core/types';
 import { FFTWrapper } from '../dsp/fft';
+import { hannWindow } from '../dsp/window';
 
 /**
  * M-FSK Demodulator.
@@ -9,24 +10,38 @@ export class Demodulator {
   private fft: FFTWrapper;
 
   private config: ResolvedConfig;
+  private window: Float32Array;
+
   constructor(config: ResolvedConfig) {
     this.config = config;
     this.fft = new FFTWrapper(config.ofdm.fftSize);
+    this.window = hannWindow(config.ofdm.fftSize);
   }
 
   /**
    * Demodulates a single OFDM symbol.
    * Returns bits and soft-decision info (optional).
    */
-  public demodulate(samples: Float32Array, sampleRate: number, equalizationMagnitudes?: Float32Array): { bits: Uint8Array; confidences: Float32Array } {
+  public demodulate(samples: Float32Array, sampleRate: number, useWindow: boolean = false, equalizationMagnitudes?: Float32Array): { bits: Uint8Array; confidences: Float32Array } {
     const { ofdm } = this.config;
     const { fskGroupSize, numDataGroups, grayTable, bitsPerSymbol } = ofdm;
     const bitsPerGroup = Math.log2(fskGroupSize);
     const bitStream = new Uint8Array(bitsPerSymbol);
     const confidences = new Float32Array(numDataGroups);
 
+    // Apply Hann window to reduce spectral leakage if requested
+    let processedSamples = samples;
+    if (useWindow) {
+        const window = hannWindow(samples.length); 
+        const windowed = new Float32Array(samples.length);
+        for (let i = 0; i < samples.length; i++) {
+            windowed[i] = samples[i] * window[i];
+        }
+        processedSamples = windowed;
+    }
+
     // Single FFT for the whole symbol
-    const { real, imag } = this.fft.forward(samples);
+    const { real, imag } = this.fft.forward(processedSamples);
     const magnitudes = this.fft.magnitude(real, imag);
     
     const binSize = sampleRate / ofdm.fftSize;

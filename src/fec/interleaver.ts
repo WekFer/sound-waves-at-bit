@@ -70,4 +70,26 @@ export class Interleaver {
     }
     return result;
   }
+
+  static interleaveBytes(data: Uint8Array, numRows: number, numCols: number): Uint8Array {
+    const capacity = numRows * numCols;
+    const result = new Uint8Array(capacity);
+    for (let r = 0; r < numRows; r++) {
+      for (let c = 0; c < numCols; c++) {
+        result[c * numRows + r] = data[r * numCols + c];
+      }
+    }
+    return result;
+  }
+
+  static deinterleaveBytes(data: Uint8Array, numRows: number, numCols: number): Uint8Array {
+    const capacity = numRows * numCols;
+    const result = new Uint8Array(capacity);
+    for (let c = 0; c < numCols; c++) {
+      for (let r = 0; r < numRows; r++) {
+        result[r * numCols + c] = data[c * numRows + r];
+      }
+    }
+    return result;
+  }
 }

@@ -24,6 +24,7 @@ const btnEncode = document.getElementById('btn-encode') as HTMLButtonElement;
 const btnSpeaker = document.getElementById('btn-speaker') as HTMLButtonElement;
 const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
 const btnDownload = document.getElementById('btn-download') as HTMLButtonElement;
+const btnLoopback = document.getElementById('btn-loopback') as HTMLButtonElement;
 const encodeStatus = document.getElementById('encode-status') as HTMLDivElement;
 const encodeOutputRow = document.getElementById('encode-output-row') as HTMLDivElement;
 
@@ -120,6 +121,13 @@ btnDownload.addEventListener('click', () => {
     a.href = currentWavUrl;
     a.download = `sonic_signal_${Date.now()}.wav`;
     a.click();
+});
+
+btnLoopback.addEventListener('click', () => {
+    if (!currentAudioBuffer) return;
+    decodeStatus.innerText = 'Running Loopback Test...';
+    decodeStatus.classList.add('loading');
+    performDecode(currentAudioBuffer);
 });
 
 // --- Receiver Logic ---
@@ -257,3 +265,28 @@ function stopListening() {
         decodeStatus.innerText = 'No audio captured.';
     }
 }
+// --- Keyboard Shortcuts for Automation ---
+window.addEventListener('keydown', (e) => {
+    // Avoid triggering shortcuts when typing in textarea
+    if (document.activeElement?.tagName === 'TEXTAREA') {
+        if (!e.altKey) return;
+    }
+
+    if (e.altKey) {
+        if (e.key >= '1' && e.key <= '5') {
+            const index = parseInt(e.key) - 1;
+            gearSelect.selectedIndex = index;
+            console.log(`[Shortcut] Selected Gear: ${gearSelect.value}`);
+        } else if (e.key.toLowerCase() === 'e') {
+            btnEncode.click();
+        } else if (e.key.toLowerCase() === 'l') {
+            btnLoopback.click();
+        } else if (e.key.toLowerCase() === 'p') {
+            btnPlay.click();
+        } else if (e.key.toLowerCase() === 's') {
+            btnSpeaker.click();
+        } else if (e.key.toLowerCase() === 'm') {
+            btnMic.click();
+        }
+    }
+});

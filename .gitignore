@@ -7,7 +7,11 @@ dist/
 
 # Documentation (Excluded per user request)
 TECH_v4.md
+optimization_guide.md
+fix_opinion.md
+debug_revert_sync.txt
 
 # OS
 .DS_Store
 Thumbs.db
+

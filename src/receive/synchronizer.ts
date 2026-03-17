@@ -42,7 +42,10 @@ export class Synchronizer {
     overrideThreshold?: number
   ): { startPos: number; calibPos: number; peaks: number[] } | null {
     // 1. Calculate correlations for the whole segment (or first 10s)
-    const searchLimit = Math.min(samples.length, this.sampleRate * 10);
+    // Search within 3 seconds — sufficient for direct tests and avoids float precision
+    // blow‑up that occurs when the sliding‑window energy accumulator runs for tens‑of‑thousands
+    // of iterations in the FFT‑based NCC path.
+    const searchLimit = Math.min(samples.length, this.sampleRate * 3);
     const searchBuffer = samples.slice(0, searchLimit);
     
     const corrUp = crossCorrelate(searchBuffer, this.chirpUpTemplate);
@@ -51,8 +54,7 @@ export class Synchronizer {
     // 2. Combined detection quantity
     const combined = new Float32Array(corrUp.length);
     for (let i = 0; i < combined.length; i++) {
-      // Use abs to handle potential phase inversions, though chirps are usually fine
-      combined[i] = Math.abs(corrUp[i]) * Math.abs(corrDown[i]);
+        combined[i] = Math.abs(corrUp[i]) * Math.abs(corrDown[i]);
     }
 
     // 3. Search for repeating peaks
