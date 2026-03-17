@@ -70,6 +70,9 @@ export class Decoder {
         console.warn(`[Decoder] Header decode failed, using expectedBlocks=${expectedBlocks}`);
     }
 
+    // clockDrift: ratio of rx/tx sample rates, used to compensate symbol timing.
+    // In loopback this is 1.0; over speaker/mic it may differ by ±50–200 ppm.
+    const clockDrift = refStart.clockDrift;
     const dataStart = headerStart + hSymbolSamples * 2; // Fixed 2 symbols for header
     
     // 4. Data Demodulation
@@ -89,7 +92,9 @@ export class Decoder {
     const confidences = new Float32Array(numSymbols * ofdm.numDataGroups);
 
     for (let s = 0; s < numSymbols; s++) {
-      const start = dataStart + s * symbolSamples;
+      // Drift-compensated symbol start: accumulate the fractional offset per symbol
+      // so timing error does not grow unboundedly with message length.
+      const start = dataStart + Math.round(s * symbolSamples * clockDrift);
       const cpSamples = Math.floor(ofdm.guardInterval * this.sampleRate);
       const coreSamples = symbolSamples - cpSamples;
       

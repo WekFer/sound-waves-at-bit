@@ -33,80 +33,108 @@ export class Synchronizer {
   }
 
   /**
+   * Parabolic sub-sample peak refinement.
+   * Returns fractional sample index of the true peak using 3-point parabola fit.
+   */
+  private refinePeak(corr: Float32Array, idx: number): number {
+    if (idx <= 0 || idx >= corr.length - 1) return idx;
+    const y0 = Math.abs(corr[idx - 1]);
+    const y1 = Math.abs(corr[idx]);
+    const y2 = Math.abs(corr[idx + 1]);
+    const denom = y0 - 2 * y1 + y2;
+    if (denom === 0) return idx;
+    return idx + 0.5 * (y0 - y2) / denom;
+  }
+
+  /**
    * Searches for the preamble in a buffer of samples.
-   * Returns the index of the start of the first OFDM symbol (Reference Symbol).
+   * Returns the index of the start of the first OFDM symbol (after preamble gap),
+   * plus an estimated clockDrift ratio (rx/tx sample clock ratio).
    */
   public findPreamble(
     samples: Float32Array, 
     overrideCalibGap?: number,
     overrideThreshold?: number
-  ): { startPos: number; calibPos: number; peaks: number[] } | null {
-    // 1. Calculate correlations for the whole segment (or first 10s)
+  ): { startPos: number; calibPos: number; peaks: number[]; clockDrift: number } | null {
     // Search within 3 seconds — sufficient for direct tests and avoids float precision
-    // blow‑up that occurs when the sliding‑window energy accumulator runs for tens‑of‑thousands
-    // of iterations in the FFT‑based NCC path.
+    // blow-up that occurs when the sliding-window energy accumulator runs for
+    // tens-of-thousands of iterations.
     const searchLimit = Math.min(samples.length, this.sampleRate * 3);
     const searchBuffer = samples.slice(0, searchLimit);
     
-    const corrUp = crossCorrelate(searchBuffer, this.chirpUpTemplate);
+    const corrUp   = crossCorrelate(searchBuffer, this.chirpUpTemplate);
     const corrDown = crossCorrelate(searchBuffer, this.chirpDownTemplate);
     
-    // 2. Combined detection quantity
+    // Combined detection metric
     const combined = new Float32Array(corrUp.length);
     for (let i = 0; i < combined.length; i++) {
-        combined[i] = Math.abs(corrUp[i]) * Math.abs(corrDown[i]);
+      combined[i] = Math.abs(corrUp[i]) * Math.abs(corrDown[i]);
     }
 
-    // 3. Search for repeating peaks
+    // Find all candidate peaks above threshold, enforcing minimum spacing
     const peaks: { index: number; value: number }[] = [];
     const minGap = Math.floor((this.chirpDuration + PREAMBLE_CHIRP_GAP * 0.5) * this.sampleRate);
-    const maxGap = Math.floor((this.chirpDuration + PREAMBLE_CHIRP_GAP * 1.5) * this.sampleRate);
-    
-    // Find all potential peaks in combined metric
     const threshold = overrideThreshold !== undefined ? overrideThreshold : 0.1;
+
     for (let i = 1; i < combined.length - 1; i++) {
       if (combined[i] > threshold && combined[i] > combined[i - 1] && combined[i] > combined[i + 1]) {
-        // If it's a new peak and far enough from last peak
         if (peaks.length === 0 || i - peaks[peaks.length - 1].index > minGap) {
           peaks.push({ index: i, value: combined[i] });
         } else if (combined[i] > peaks[peaks.length - 1].value) {
-          // Replace with higher peak in same neighborhood
           peaks[peaks.length - 1] = { index: i, value: combined[i] };
         }
       }
     }
     console.log(`[Sync] Found ${peaks.length} potential peaks above threshold.`);
 
-    // Look for sequence of 3 peaks with correct spacing
-    let syncIndex = -1;
-    let preamblePeaks: number[] = [];
+    // Look for sequence of 3 peaks with correct spacing (±5%)
+    const expectedSpacing = (this.chirpDuration + PREAMBLE_CHIRP_GAP) * this.sampleRate;
+    let matchIdx = -1;
+
     for (let i = 0; i <= peaks.length - 3; i++) {
-        const d1 = peaks[i+1].index - peaks[i].index;
-        const d2 = peaks[i+2].index - peaks[i+1].index;
-        const expected = (this.chirpDuration + PREAMBLE_CHIRP_GAP) * this.sampleRate;
-        
-        if (Math.abs(d1 - expected) < 0.05 * expected && Math.abs(d2 - expected) < 0.05 * expected) {
-            syncIndex = peaks[i+2].index;
-            preamblePeaks = [peaks[i].value, peaks[i+1].value, peaks[i+2].value];
-            break;
-        }
+      const d1 = peaks[i+1].index - peaks[i].index;
+      const d2 = peaks[i+2].index - peaks[i+1].index;
+      if (Math.abs(d1 - expectedSpacing) < 0.05 * expectedSpacing &&
+          Math.abs(d2 - expectedSpacing) < 0.05 * expectedSpacing) {
+        matchIdx = i;
+        break;
+      }
     }
 
-    if (syncIndex === -1) {
-        console.warn(`[Sync] Failed to find 3 consecutive peaks. Found ${peaks.length} peaks total.`);
-        return null;
+    if (matchIdx === -1) {
+      console.warn(`[Sync] Failed to find 3 consecutive peaks. Found ${peaks.length} peaks total.`);
+      return null;
     }
 
-    const preambleEndPos = syncIndex + this.chirpUpTemplate.length;
-    
-    // We no longer use a calibration tone. The reference symbol starts after the last chirp's gap.
-    // In generatePreamble: 3x [Chirp + Gap] -> [RefSymbol]
-    // preambleEndPos is the end of the 3rd chirp.
-    const refStartPos = preambleEndPos + Math.floor(PREAMBLE_CHIRP_GAP * this.sampleRate);
-    
-    console.log(`[Sync] Success! Peaks: ${preamblePeaks.map(p=>p.toFixed(3)).join(',')}.`);
+    // Sub-sample refinement of each chirp peak position
+    const p0 = this.refinePeak(combined, peaks[matchIdx].index);
+    const p1 = this.refinePeak(combined, peaks[matchIdx + 1].index);
+    const p2 = this.refinePeak(combined, peaks[matchIdx + 2].index);
+    const w0 = peaks[matchIdx].value;
+    const w1 = peaks[matchIdx + 1].value;
+    const w2 = peaks[matchIdx + 2].value;
 
-    return { startPos: refStartPos, calibPos: -1, peaks: preamblePeaks };
+    // Clock drift: ratio of actual inter-chirp spacing to nominal.
+    // Derived from the first and last peaks for best accuracy.
+    const actualSpacing = (p2 - p0) / 2;
+    const clockDrift = actualSpacing / expectedSpacing;
+
+    // Weighted average of three independent startPos estimates.
+    // Each refined peak independently predicts where the data starts:
+    //   startPos = peakPos + chirpLen + gap  (adjusting for how many more chirps follow)
+    const chirpLen = this.chirpUpTemplate.length;
+    const gapSamples = PREAMBLE_CHIRP_GAP * this.sampleRate;
+    const est0 = p0 + 2 * expectedSpacing + chirpLen + gapSamples;
+    const est1 = p1 + 1 * expectedSpacing + chirpLen + gapSamples;
+    const est2 = p2 +                        chirpLen + gapSamples;
+    const wSum = w0 + w1 + w2;
+    const refinedStartPos = Math.round((est0 * w0 + est1 * w1 + est2 * w2) / wSum);
+
+    const preamblePeaks = [w0, w1, w2];
+    console.log(`[Sync] Success! Peaks: ${preamblePeaks.map(p => p.toFixed(3)).join(',')}.`);
+    console.log(`[Sync] ClockDrift: ${clockDrift.toFixed(6)}, startPos: ${refinedStartPos}`);
+
+    return { startPos: refinedStartPos, calibPos: -1, peaks: preamblePeaks, clockDrift };
   }
 
   /**
@@ -118,6 +146,7 @@ export class Synchronizer {
     return actualSamples / expectedSamples;
   }
 }
+
 
 /**
  * Goertzel algorithm to detect energy at a specific frequency.
